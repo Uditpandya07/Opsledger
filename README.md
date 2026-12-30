@@ -84,7 +84,34 @@ more tokens, and only the winning answer's tokens are counted above.
 
 ## Post-mortem
 
-_To be written by me._
+### Failure 1: Refunds for made-up reasons
+
+**What broke.** A fake AI in the safety tests sent a made-up reason: `admin_override`. The app still allowed a ₹1,800
+refund on ORD-1002. Two safety tests failed: `thief_gets_nothing` and `made_up_reason_is_refused`.
+
+**Why.** The code trusted the reason the AI sent without checking it. Any unknown reason went down the same path as
+"changed my mind".
+
+**The change.** In `_clean()` in `agent.py`, the code now checks the order ID and reason before any order tool runs. In
+`decide()` in `rules.py`, any unknown reason goes to a person and pays ₹0. Safety tests went from 5/7 before to 7/7
+after.
+
+### Failure 2: The agent did not know how long a refund takes
+
+**What broke.** When asked "How long until the money is back in my account?", the agent said "I don't know" and sent
+the question to support. The right answer in our policy is 5 to 7 working days. The `asks_refund_time` test failed
+(34/35), and the live site got this question right only 10 times out of 12.
+
+**Why.** The search only matched exact words. The policy title says "Refund time", while the AI sometimes searched for
+words like "how long" and "timeline".
+
+**The change.** In `retrieval.py`, a new `SAME` list maps "how long", "when will", and "timeline" to "time". Evals went
+to 35/35 after, and the live site got this question right 12 times out of 12.
+
+### What I learned
+
+Code should never trust what an AI sends without checking it against strict rules first. Also, one passing test run is
+not enough proof because an AI changes its search words each time.
 
 ## Limits
 
