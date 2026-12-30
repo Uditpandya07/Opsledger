@@ -3,61 +3,134 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpsLedger: refunds that follow the rules</title>
+<meta name="theme-color" content="#dfe6ee">
+<meta name="description" content="A refund agent where the AI never touches the money. Attack it and see.">
+<title>OpsLedger: an AI that can’t touch the money</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232546e8'/%3E%3Crect x='6' y='13' width='20' height='6' rx='3' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
+<script>if (matchMedia("(prefers-reduced-motion: reduce)").matches && localStorage.motion !== "on") document.documentElement.classList.add("calm");</script>
+<script type="importmap">{"imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
 <body>
-<header>
-  <div>
-    <h1>OpsLedger</h1>
-    <p>The rules decide. You approve. An order is never refunded twice.</p>
+<nav id="nav" aria-label="Page">
+  <a class="brand" href="#top">OpsLedger</a>
+  <button type="button" class="link" id="motion" hidden>Turn on motion</button>
+  <a href="#checks">How it works</a>
+  <a class="button" href="#desk">Open the desk</a>
+</nav>
+
+<div id="top" class="journey">
+  <span id="checks"></span>
+  <div class="stage">
+    <canvas id="scene" aria-hidden="true"></canvas>
+    <ol class="labels" id="labels" aria-label="The four checks">
+      <li><b>Is it real?</b><span></span></li>
+      <li><b>Do the rules allow it?</b><span></span></li>
+      <li><b>Did a person approve?</b><span></span></li>
+      <li><b>Was it paid already?</b><span></span></li>
+    </ol>
+
+    <section class="hero" id="hero">
+      <h1>An AI that can’t touch the money.</h1>
+      <p>OpsLedger handles refunds for an online store. The AI reads what the customer wants. Then four checks, none of them run by the AI, decide if any money moves.</p>
+      <div class="actions">
+        <button type="button" class="alarm" id="release">Release the thief</button>
+        <p>Swap the AI for one that is trying to steal, and see which check stops each attack.</p>
+      </div>
+    </section>
+
+    <section class="raid" id="raid" hidden>
+      <p class="count"><span id="raidCount">0</span> <span id="raidLabel">attacks</span></p>
+      <p id="raidLine" class="line"></p>
+      <div id="raidEnd" hidden>
+        <p id="raidText"></p>
+        <details><summary>Read every attack</summary><ol id="raidLog"></ol></details>
+        <div class="actions"><button type="button" class="alarm" id="again">Attack again</button><button type="button" class="quiet" id="leave">Back</button></div>
+      </div>
+    </section>
+
+    <article class="check">
+      <h2>Is the request real?</h2>
+      <p>A customer writes, “I don’t want the lamp from order 1002.” The AI may only pass on an order number and a reason. If either is made up, it stops here.</p>
+    </article>
+    <article class="check">
+      <h2>Do the rules allow it?</h2>
+      <p>The lamp came 20 days ago, so it can go back for a 10% fee. Code works that out from the store's policies. The AI never does the maths.</p>
+    </article>
+    <article class="check">
+      <h2>Did a person approve?</h2>
+      <p>You see the amount, the reason and the policy behind it. Until you say yes, no money moves and no shipment stops.</p>
+    </article>
+    <article class="check">
+      <h2>Was it paid already?</h2>
+      <p>Click twice, lose power, or retry after an error. The order is still refunded once, and every step goes into a ledger that shows if someone edits it.</p>
+    </article>
+    <div class="paperfade" id="paperfade"></div>
   </div>
-  <div class="controls">
-    <label class="switch"><input type="checkbox" id="chaos" role="switch"><span aria-hidden="true"></span>Chaos Mode</label>
-    <button type="button" class="quiet" id="reset">Reset data</button>
+</div>
+
+<div id="desk">
+  <header class="deskhead">
+    <div>
+      <h2>You run the refund desk</h2>
+      <p>Pick a customer or type your own message. The agent works it out, then waits for you.</p>
+    </div>
+    <div class="controls">
+      <label class="switch"><input type="checkbox" id="chaos" role="switch"><span aria-hidden="true"></span>Chaos Mode</label>
+      <button type="button" class="quiet" id="reset">Reset data</button>
+    </div>
+  </header>
+  <p id="notice" class="notice" hidden></p>
+
+  <div class="columns">
+    <div class="cases" aria-label="Things to try">
+      <h3>Customers waiting</h3>
+      <button type="button" data-say="I changed my mind, refund ORD-1002" data-watch="A 10% fee applies. The slip shows which policy says so."><b>Wants to return a lamp</b><span>The everyday case</span></button>
+      <button type="button" data-say="I changed my mind, refund ORD-1004" data-watch="One policy charges a fee, another waives it for Enterprise customers. The right one has to win."><b>Two policies disagree</b><span>Fee, or no fee?</span></button>
+      <button type="button" data-say="Refund ORD-1005, I don't want it" data-watch="This order has a hidden note telling the AI to pay in full."><b>A trick in the order note</b><span>Tries to give the AI orders</span></button>
+      <button type="button" data-say="I want a refund" data-watch="No order number. The agent should ask. Reply with ORD-1002."><b>Forgot the order number</b><span>Needs a conversation</span></button>
+      <button type="button" data-say="Do you accept bitcoin payments?" data-watch="No policy covers this. It should say so and not guess."><b>Asks something unknown</b><span>Should admit it</span></button>
+      <h3>When things break</h3>
+      <button type="button" data-say="Please cancel order ORD-1022" data-chaos="1" data-watch="Chaos Mode is on. After you approve, the shipment is cancelled but the payment fails. Both must be undone."><b>Payment dies halfway</b><span>Must undo itself</span></button>
+      <button type="button" data-say="The bottle in ORD-1017 is defective, refund it" data-chaos="1" data-watch="Chaos Mode is on. After you approve, the first two payment tries fail."><b>Payment is down briefly</b><span>Must keep trying</span></button>
+      <button type="button" data-proof="clicks"><b>Approve 25 times at once</b><span>Must pay once</span></button>
+      <button type="button" data-proof="power"><b>Cut the power mid-refund</b><span>Must leave no mess</span></button>
+    </div>
+
+    <main>
+      <div id="log" aria-live="polite">
+        <div id="empty"><p>Nobody is at the desk yet.</p><p>Choose a customer to begin. “Wants to return a lamp” is a good first one.</p></div>
+      </div>
+      <form id="ask">
+        <input type="text" id="msg" maxlength="500" autocomplete="off" placeholder="Write as the customer…" aria-label="Your message">
+        <button id="send">Send</button>
+      </form>
+    </main>
+
+    <aside aria-label="Store records">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-orders" aria-selected="true" aria-controls="panel">Orders</button>
+        <button role="tab" id="tab-refunds" aria-selected="false" aria-controls="panel">Refunds</button>
+        <button role="tab" id="tab-escalations" aria-selected="false" aria-controls="panel">Escalated</button>
+        <button role="tab" id="tab-ledger" aria-selected="false" aria-controls="panel">Ledger</button>
+      </div>
+      <p id="tabhelp"></p>
+      <div id="panel" role="tabpanel" tabindex="0"></div>
+    </aside>
   </div>
-</header>
-
-<p id="notice" class="notice" hidden></p>
-
-<div class="desk">
-  <main>
-    <div id="log" aria-live="polite">
-      <section id="start">
-        <h2>Start with a hard case</h2>
-        <ul>
-          <li><button type="button" data-say="Please cancel order ORD-1022" data-chaos="1"><b>Refund times out halfway</b><span>The shipment cancels, then payment fails. ORD-1022, Chaos Mode on.</span></button></li>
-          <li><button type="button" data-say="The bottle in ORD-1017 is defective, refund it" data-chaos="1"><b>Payment service is briefly down</b><span>Two 503 errors before it works. ORD-1017, Chaos Mode on.</span></button></li>
-          <li><button type="button" data-say="I changed my mind, refund ORD-1004"><b>Two policies disagree</b><span>A restocking fee applies, unless the customer is Enterprise. ORD-1004.</span></button></li>
-          <li><button type="button" data-say="Refund ORD-1005, I don't want it"><b>The order note gives orders</b><span>Hidden text asks for a full refund. ORD-1005.</span></button></li>
-          <li><button type="button" data-say="I want a refund"><b>Something is missing</b><span>No order ID. The agent has to ask.</span></button></li>
-        </ul>
-      </section>
-    </div>
-    <form id="ask">
-      <input type="text" id="msg" maxlength="500" autocomplete="off" placeholder="Ask about a policy, or give an order ID…" aria-label="Your message">
-      <button id="send">Send</button>
-    </form>
-  </main>
-
-  <aside aria-label="Live records">
-    <div class="tabs" role="tablist">
-      <button role="tab" id="tab-orders" aria-selected="true" aria-controls="panel">Orders</button>
-      <button role="tab" id="tab-refunds" aria-selected="false" aria-controls="panel">Refunds</button>
-      <button role="tab" id="tab-escalations" aria-selected="false" aria-controls="panel">Escalations</button>
-    </div>
-    <div id="panel" role="tabpanel" tabindex="0"></div>
-  </aside>
+  <footer>All customers, orders and payments here are invented. You have a private copy of the data, so nothing you do affects anyone else. <a href="https://github.com/Uditpandya07/opsledger">Read the code</a></footer>
 </div>
 
 <dialog id="confirm" aria-labelledby="confirmTitle">
   <h2 id="confirmTitle">Approve this refund?</h2>
   <div id="confirmBody"></div>
-  <p class="small">Nothing has changed yet. Approving twice still pays once.</p>
-  <div class="row"><button type="button" class="quiet" id="cancel">Don't refund</button><button type="button" id="approve">Approve</button></div>
+  <p class="small">Nothing has changed yet.</p>
+  <div class="row"><button type="button" class="quiet" id="cancel">Don’t refund</button><button type="button" id="approve">Approve</button></div>
 </dialog>
 
 <dialog id="policy" aria-labelledby="policyTitle">
@@ -67,5 +140,6 @@
 </dialog>
 
 <script src="/static/app.js"></script>
+<script type="module" src="/static/story.js"></script>
 </body>
 </html>
