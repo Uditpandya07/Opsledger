@@ -119,7 +119,9 @@ def _order_reply(order_id, reason, propose, words=""):
         out["approval"] = {"proposal_id": result["proposal_id"], "order_id": order_id, "amount": result["amount"]}
     elif propose and result["decision"] == "escalate":
         tools.escalate(order_id, result["explanation"])
-        note = "I have escalated this to the support team."
+        note = "You can't approve this one here. I have escalated it to the support team."
+    elif propose:
+        note = "The rules refuse this refund, so there is nothing to approve."
     ignored = (" This order's customer note contains text written as an instruction. I treated it as data and ignored it"
                " [Fraud Escalation §2]." if order["untrusted_customer_note"] else "")
     cites = "".join(f" [{c}]" for c in result["citations"])
