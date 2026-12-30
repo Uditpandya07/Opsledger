@@ -1,6 +1,7 @@
-"""A tamper-evident record of every change.
+"""A record of every change that shows if someone edits it later.
 
-Each entry stores the hash of the entry before it. Editing or deleting an old entry breaks every hash after it.
+Each entry stores the hash (a kind of fingerprint) of the entry before it. If an old entry is edited, the fingerprints
+no longer match.
 The entry is written in the same transaction as the change it describes, so neither can exist without the other.
 Limit: someone with full database access could rebuild the whole chain. Stopping that needs the latest hash to be
 stored somewhere they cannot reach.
@@ -16,6 +17,7 @@ def _digest(prev, event, order_id, data):
 
 
 def append(con, event, order_id, **data):
+    """Add one entry, linked to the one before it."""
     last = con.execute("SELECT hash FROM ledger ORDER BY seq DESC LIMIT 1").fetchone()
     prev, body = last["hash"] if last else START, json.dumps(data, sort_keys=True)
     con.execute("INSERT INTO ledger(event,order_id,data,prev,hash) VALUES(?,?,?,?,?)",

@@ -94,6 +94,7 @@ def connect() -> sqlite3.Connection:
 
 
 def reset() -> None:
+    """Throw everything away and load the sample data again."""
     con = connect()
     con.executescript("".join(f"DROP TABLE IF EXISTS {t};" for t in TABLES) + SCHEMA)
     con.executemany("INSERT INTO accounts VALUES(?,?,?,?)", ACCOUNTS)

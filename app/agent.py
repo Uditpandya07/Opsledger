@@ -1,4 +1,4 @@
-"""The multi-turn agent. The model chooses which tool to call; code decides money and writes every order reply."""
+"""The agent. The AI only picks which tool to use. Code decides the money and writes every reply about an order."""
 import re
 import time
 
@@ -6,7 +6,7 @@ from . import llm, tools
 from .retrieval import search
 from .rules import REASONS
 
-MAX_STEPS = 6  # hard cap on the agent loop
+MAX_STEPS = 6  # the AI gets at most 6 steps for one message, so it can never loop forever
 ORDER_RE = re.compile(r"\bORD-?\s?(\d{4})\b", re.I)
 CITE_RE = re.compile(r"\[([^\]]*§\d+)\]")
 
@@ -47,11 +47,13 @@ TOOL_SPECS = [
 
 
 def find_order(text):
+    """The order number in a message, if there is one."""
     m = ORDER_RE.search(text) or re.fullmatch(r"\s*#?(\d{4})\s*", text)  # "1001" on its own is an order too
     return f"ORD-{m.group(1)}" if m else None
 
 
 def find_reason(text):
+    """Guess the reason from keywords. Used only when the AI is off or fails."""
     t = text.lower()
     for reason, words in (("defective", r"defect|broken|damaged|not working|faulty|stopped working"),
                           ("late_delivery", r"\blate\b|delayed|shipping fee"),
@@ -131,6 +133,7 @@ def _order_reply(order_id, reason, propose, words=""):
 
 
 def _status_reply(order):
+    """Where an order is, and what happened to its refund."""
     if not order["found"]:
         return {"reply": f"I can't find order {order['order_id']}. Please check the number.", "citations": []}
     reply = f"{order['id']} ({order['item']}) is {order['status'].replace('_', ' ')}. {order['refund_status']}"
@@ -138,6 +141,7 @@ def _status_reply(order):
 
 
 def _abstain():
+    """The honest "I don't know". respond() also saves the question for a person."""
     return {"reply": "I don't know that from our policy documents, so I have escalated it to the support team [Support Escalation §1].",
             "citations": ["Support Escalation §1"], "abstained": True}
 
@@ -187,6 +191,7 @@ def _offline(message, state, trace):
 
 
 def _with_model(model, message, history, state, trace, usage):
+    """Let the AI pick tools one step at a time. Its choices are checked before anything runs."""
     said = "\n".join([h["text"] for h in history if h["role"] == "user"] + [message])  # only the customer's own words
     contents = [{"role": "user" if h["role"] == "user" else "model", "parts": [{"text": h["text"][:600]}]}
                 for h in history[-8:]]
@@ -260,7 +265,7 @@ class Trace(list):
 
 
 def respond(message: str, history: list, state: dict, model=None) -> dict:
-    """model can be swapped out: proofs.py passes one that is trying to steal money."""
+    """Answer one message. Tries the AI first, then keywords. proofs.py passes in its own model, one that tries to steal."""
     model = model or (llm.generate if llm.enabled() else None)
     started, trace, usage = time.perf_counter(), Trace(), {"tokens": 0, "model": "offline"}
     out = None

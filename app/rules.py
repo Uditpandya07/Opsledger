@@ -1,4 +1,4 @@
-"""The eligibility engine. All date windows, tier rules and refund maths live here, not in the LLM."""
+"""The refund rules (the eligibility engine). Every date limit, customer rule and amount is worked out here, never by the AI."""
 from datetime import date, timedelta
 
 from .db import TODAY
@@ -26,7 +26,7 @@ def facts(con, order_id: str) -> dict | None:
 
 
 def evaluate(con, order_id: str, reason: str) -> dict:
-    """decision is one of: refund, deny, escalate. amount is in rupees."""
+    """Read the facts, then apply the rules. The decision is refund, deny or escalate. The amount is in rupees."""
     f = facts(con, order_id)
     if f is None:
         return {"decision": "deny", "amount": 0, "explanation": f"There is no order {order_id}.", "citations": [], "lines": [], "checks": []}
@@ -34,10 +34,10 @@ def evaluate(con, order_id: str, reason: str) -> dict:
 
 
 def decide(o: dict, reason: str) -> dict:
-    """The policy itself. A pure function: the same facts always give the same answer.
+    """The refund policy written as code. It looks only at the facts it is given, so the same facts always give the same answer.
 
-    Every condition goes through test(), which records it. The approver sees exactly these ticks and crosses,
-    so the list on the screen cannot disagree with the decision.
+    Every condition goes through test(), which writes it down as a tick or a cross. The person who approves sees that
+    same list, so the screen can never say one thing while the code decides another.
     """
     checks = []
 
@@ -141,9 +141,9 @@ def decide(o: dict, reason: str) -> dict:
 
 
 def what_if(o: dict, reason: str) -> list[dict]:
-    """Change one fact at a time, run the same rules again, and report the changes that alter the outcome.
+    """Change one fact at a time, run the same rules again, and keep the changes that give a different answer.
 
-    The customer's stated reason is never varied: that would coach people on which reason to claim.
+    The customer's reason is never changed here. Showing that would teach people which reason to claim.
     """
     base = decide(o, reason)
     answer = lambda r: (r["decision"], r["amount"] if r["decision"] == "refund" else 0)

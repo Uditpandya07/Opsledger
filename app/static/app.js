@@ -6,6 +6,7 @@ let policies = {};
 
 const rupees = (n) => (n < 0 ? "−₹" : "₹") + Math.abs(n).toLocaleString("en-IN");
 
+// Makes one HTML element with its attributes and contents.
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
@@ -15,6 +16,7 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// Calls the server. With a body it sends (POST), without one it reads (GET).
 async function api(path, body) {
   const options = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const res = await fetch(path, options);
@@ -53,6 +55,7 @@ function hits(list) {
   });
 }
 
+// The "What happened, step by step" list under a reply.
 function trace(items) {
   if (!items || !items.length) return null;
   const rows = items.map((t) => {
@@ -184,6 +187,7 @@ const VIEWS = {
     row: (e) => { const d = JSON.parse(e.data); return [EVENTS[e.event] || e.event, e.order_id, d.amount ? rupees(d.amount) : "", e.hash.slice(0, 8)]; } },
 };
 
+// Draws the open tab. Rows that are new since last time are highlighted.
 let seen = {};
 function drawPanel() {
   const view = VIEWS[tab], rows = records[tab];
@@ -241,6 +245,7 @@ async function send(text) {
   } finally { lock(false); }
 }
 
+// Runs only after a person presses the refund button in the pop-up.
 async function approve() {
   const proposal = pending;
   pending = null;

@@ -1,4 +1,4 @@
-"""A small Gemini REST client. The key stays on the server."""
+"""Sends questions to Gemini. The key stays on the server and never reaches the browser."""
 import os
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait

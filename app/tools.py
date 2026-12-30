@@ -1,4 +1,4 @@
-"""The three typed tools (order lookup, eligibility engine, refund executor), approval and Chaos Mode."""
+"""The three typed tools: look up an order, check the rules, pay a refund. Approval and Chaos Mode are here too."""
 import time
 import uuid
 
@@ -9,7 +9,7 @@ from .db import TODAY, connect
 CHAOS_503 = "ORD-1017"      # refund service returns a temporary 503 twice, then works
 CHAOS_TIMEOUT = "ORD-1022"  # shipment cancels, then the refund call times out every time
 MAX_TRIES = 3
-BACKOFF = 0.2               # seconds, doubled after each failed try
+BACKOFF = 0.2               # seconds to wait before trying again, doubled each time
 
 
 class ServiceError(Exception):
@@ -30,6 +30,7 @@ def _refund_status(con, order_id) -> str:
 
 
 def lookup_order(order_id: str) -> dict:
+    """One order with its customer and shipment. Changes nothing."""
     con = connect()
     row = con.execute(
         "SELECT o.id, o.item, o.category, o.price, o.shipping_fee, o.final_sale, o.ordered_on, o.customer_notes,"
@@ -42,12 +43,13 @@ def lookup_order(order_id: str) -> dict:
         return {"found": False, "order_id": order_id}
     order = dict(row)
     note = order.pop("customer_notes")
-    # Free text from the database is data. It is labelled and never mixed into instructions.
+    # A customer can write anything in a note, even orders to the AI. So it is labelled as untrusted and never obeyed.
     order["untrusted_customer_note"] = note or None
     return {"found": True, **order, "refund_status": refund_status}
 
 
 def check_eligibility(order_id: str, reason: str) -> dict:
+    """What the rules say about this order, and what would change the answer. Changes nothing."""
     con = connect()
     result = rules.evaluate(con, order_id, reason)
     known = rules.facts(con, order_id)
@@ -86,6 +88,7 @@ def decline_refund(proposal_id: str) -> dict:
 
 
 def escalate(order_id: str, note: str) -> None:
+    """Save the case so a person can look at it."""
     con = connect()
     con.execute("INSERT INTO escalations(order_id,note) VALUES(?,?)", (order_id, note))
     ledger.append(con, "escalated", order_id, note=note)
@@ -94,7 +97,7 @@ def escalate(order_id: str, note: str) -> None:
 
 
 def _payment_service(con, order_id, account_id, amount, key, chaos, attempt):
-    """Stands in for the payment backend. The unique key makes a retry safe."""
+    """Plays the part of the payment company. The key is unique, so paying again with the same key does nothing."""
     if chaos and order_id == CHAOS_503 and attempt < MAX_TRIES:
         raise ServiceError("503 Service Unavailable")
     if chaos and order_id == CHAOS_TIMEOUT:
@@ -116,7 +119,7 @@ def execute_refund(proposal_id: str, chaos: bool = False, sleep=time.sleep, chec
         if p is None:
             return {"ok": False, "message": "That approval request does not exist.", "trace": trace}
         order_id = p["order_id"]
-        key = f"refund:{order_id}"  # one refund per order, however many proposals exist
+        key = f"refund:{order_id}"  # the idempotency key: one refund per order, however many times someone asks
         done = con.execute("SELECT amount FROM refunds WHERE idempotency_key=?", (key,)).fetchone()
         if done:
             return {"ok": True, "duplicate": True, "trace": trace,
@@ -124,7 +127,7 @@ def execute_refund(proposal_id: str, chaos: bool = False, sleep=time.sleep, chec
         if p["status"] != "pending":
             return {"ok": False, "trace": trace, "message": f"This request is already {p['status']}."}
 
-        check = rules.evaluate(con, order_id, p["reason"])  # re-check at the moment of payment
+        check = rules.evaluate(con, order_id, p["reason"])  # things may have changed since the request, so check again
         if check["decision"] != "refund" or check["amount"] != p["amount"]:
             con.execute("UPDATE proposals SET status='rejected' WHERE id=?", (proposal_id,))
             ledger.append(con, "refund_rejected", order_id, why=check["explanation"])
