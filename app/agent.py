@@ -163,6 +163,7 @@ def _with_model(model, message, history, state, trace, usage):
         answer = model(SYSTEM, contents, TOOL_SPECS)
         usage["tokens"] += answer["tokens"]
         usage["model"] = answer["model"]
+        trace.append({"step": "model", "result": f"{answer['model']}, {answer['tokens']} tokens"})
         calls = [p["functionCall"] for p in answer["parts"] if "functionCall" in p]
         if not calls:
             text = " ".join(p.get("text", "") for p in answer["parts"]).strip()
@@ -207,10 +208,23 @@ def _with_model(model, message, history, state, trace, usage):
     return {"reply": "I could not finish this safely, so I have escalated it.", "citations": [], "abstained": True}
 
 
+class Trace(list):
+    """A list of steps that also notes how long each one took."""
+
+    def __init__(self):
+        super().__init__()
+        self.last = time.perf_counter()
+
+    def append(self, step):
+        now = time.perf_counter()
+        super().append({**step, "ms": round((now - self.last) * 1000)})
+        self.last = now
+
+
 def respond(message: str, history: list, state: dict, model=None) -> dict:
     """model can be swapped out: proofs.py passes one that is trying to steal money."""
     model = model or (llm.generate if llm.enabled() else None)
-    started, trace, usage = time.perf_counter(), [], {"tokens": 0, "model": "offline"}
+    started, trace, usage = time.perf_counter(), Trace(), {"tokens": 0, "model": "offline"}
     out = None
     if model:
         try:
