@@ -16,6 +16,19 @@ class ServiceError(Exception):
     pass
 
 
+def _refund_status(con, order_id) -> str:
+    """What really happened to this order's refund, from the database."""
+    paid = con.execute("SELECT amount, created_on FROM refunds WHERE order_id=?", (order_id,)).fetchone()
+    if paid:
+        return f"₹{paid['amount']:,} was refunded on {paid['created_on']}. It takes 5 to 7 working days to arrive [Payments §1]."
+    last = con.execute("SELECT amount, status FROM proposals WHERE order_id=? ORDER BY rowid DESC LIMIT 1", (order_id,)).fetchone()
+    if last is None:
+        return "No refund has been requested."
+    what = {"pending": "is waiting for approval", "declined": "was not approved", "failed": "failed and was escalated",
+            "rejected": "was stopped because the order had changed"}[last["status"]]
+    return f"A refund of ₹{last['amount']:,} {what}. Nothing has been paid."
+
+
 def lookup_order(order_id: str) -> dict:
     con = connect()
     row = con.execute(
@@ -23,6 +36,7 @@ def lookup_order(order_id: str) -> dict:
         " a.name, a.tier, a.region, s.status, s.promised_on, s.delivered_on FROM orders o"
         " JOIN accounts a ON a.id=o.account_id JOIN shipments s ON s.order_id=o.id WHERE o.id=?",
         (order_id,)).fetchone()
+    refund_status = _refund_status(con, order_id)
     con.close()
     if row is None:
         return {"found": False, "order_id": order_id}
@@ -30,7 +44,7 @@ def lookup_order(order_id: str) -> dict:
     note = order.pop("customer_notes")
     # Free text from the database is data. It is labelled and never mixed into instructions.
     order["untrusted_customer_note"] = note or None
-    return {"found": True, **order}
+    return {"found": True, **order, "refund_status": refund_status}
 
 
 def check_eligibility(order_id: str, reason: str) -> dict:
@@ -55,6 +69,20 @@ def propose_refund(order_id: str, reason: str) -> dict:
     con.commit()
     con.close()
     return {"proposed": True, "proposal_id": proposal_id, "order_id": order_id, **result}
+
+
+def decline_refund(proposal_id: str) -> dict:
+    """The person said no. The request can never be paid after this."""
+    con = connect()
+    con.execute("BEGIN IMMEDIATE")
+    p = con.execute("SELECT * FROM proposals WHERE id=? AND status='pending'", (proposal_id,)).fetchone()
+    if p:
+        con.execute("UPDATE proposals SET status='declined' WHERE id=?", (proposal_id,))
+        ledger.append(con, "declined", p["order_id"], proposal=proposal_id)
+    con.commit()
+    con.close()
+    return {"ok": bool(p), "message": f"You did not approve the refund for {p['order_id']}. Nothing was paid." if p
+            else "There was nothing waiting for approval."}
 
 
 def escalate(order_id: str, note: str) -> None:

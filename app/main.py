@@ -35,6 +35,10 @@ class Chat(BaseModel):
     reason: str | None = Field(default=None, max_length=20)
 
 
+class Decline(BaseModel):
+    proposal_id: str = Field(max_length=32)
+
+
 class Approval(BaseModel):
     proposal_id: str = Field(max_length=32)
     chaos: bool = False
@@ -79,6 +83,11 @@ def chat(body: Chat):
 @app.post("/api/approve", dependencies=[Depends(sandbox)])
 def approve(body: Approval):
     return tools.execute_refund(body.proposal_id, body.chaos)
+
+
+@app.post("/api/decline", dependencies=[Depends(sandbox)])
+def decline(body: Decline):
+    return tools.decline_refund(body.proposal_id)
 
 
 @app.get("/api/tables", dependencies=[Depends(sandbox)])
