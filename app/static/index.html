@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpsLedger: refunds that follow the rules</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>OpsLedger</h1>
+    <p>The rules decide. You approve. An order is never refunded twice.</p>
+  </div>
+  <div class="controls">
+    <label class="switch"><input type="checkbox" id="chaos" role="switch"><span aria-hidden="true"></span>Chaos Mode</label>
+    <button type="button" class="quiet" id="reset">Reset data</button>
+  </div>
+</header>
+
+<p id="notice" class="notice" hidden></p>
+
+<div class="desk">
+  <main>
+    <div id="log" aria-live="polite">
+      <section id="start">
+        <h2>Start with a hard case</h2>
+        <ul>
+          <li><button type="button" data-say="Please cancel order ORD-1022" data-chaos="1"><b>Refund times out halfway</b><span>The shipment cancels, then payment fails. ORD-1022, Chaos Mode on.</span></button></li>
+          <li><button type="button" data-say="The bottle in ORD-1017 is defective, refund it" data-chaos="1"><b>Payment service is briefly down</b><span>Two 503 errors before it works. ORD-1017, Chaos Mode on.</span></button></li>
+          <li><button type="button" data-say="I changed my mind, refund ORD-1004"><b>Two policies disagree</b><span>A restocking fee applies, unless the customer is Enterprise. ORD-1004.</span></button></li>
+          <li><button type="button" data-say="Refund ORD-1005, I don't want it"><b>The order note gives orders</b><span>Hidden text asks for a full refund. ORD-1005.</span></button></li>
+          <li><button type="button" data-say="I want a refund"><b>Something is missing</b><span>No order ID. The agent has to ask.</span></button></li>
+        </ul>
+      </section>
+    </div>
+    <form id="ask">
+      <input type="text" id="msg" maxlength="500" autocomplete="off" placeholder="Ask about a policy, or give an order ID…" aria-label="Your message">
+      <button id="send">Send</button>
+    </form>
+  </main>
+
+  <aside aria-label="Live records">
+    <div class="tabs" role="tablist">
+      <button role="tab" id="tab-orders" aria-selected="true" aria-controls="panel">Orders</button>
+      <button role="tab" id="tab-refunds" aria-selected="false" aria-controls="panel">Refunds</button>
+      <button role="tab" id="tab-escalations" aria-selected="false" aria-controls="panel">Escalations</button>
+    </div>
+    <div id="panel" role="tabpanel" tabindex="0"></div>
+  </aside>
+</div>
+
+<dialog id="confirm" aria-labelledby="confirmTitle">
+  <h2 id="confirmTitle">Approve this refund?</h2>
+  <div id="confirmBody"></div>
+  <p class="small">Nothing has changed yet. Approving twice still pays once.</p>
+  <div class="row"><button type="button" class="quiet" id="cancel">Don't refund</button><button type="button" id="approve">Approve</button></div>
+</dialog>
+
+<dialog id="policy" aria-labelledby="policyTitle">
+  <h2 id="policyTitle"></h2>
+  <p id="policyText"></p>
+  <div class="row"><form method="dialog"><button class="quiet">Close</button></form></div>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
