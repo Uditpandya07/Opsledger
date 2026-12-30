@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: opsledger
+    name: opsledger-app
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
