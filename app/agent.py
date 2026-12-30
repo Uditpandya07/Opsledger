@@ -58,40 +58,32 @@ def find_reason(text):
     return None
 
 
-def _refund_reply(order_id, reason):
-    """Order replies are built from the rules engine, so no number here comes from the model."""
-    order = tools.lookup_order(order_id)
-    if not order["found"]:
-        return {"reply": f"I can't find order {order_id}. Please check the number.", "citations": []}, order
-    result = tools.propose_refund(order_id, reason)
-    cites = "".join(f" [{c}]" for c in result["citations"])
-    reply = f"{order_id} ({order['item']}): {result['explanation']}{cites}"
-    out = {"citations": result["citations"], "slip": {
-        "order_id": order_id, "item": order["item"], "customer": order["name"], "tier": order["tier"],
-        "region": order["region"], "decision": result["decision"], "amount": result["amount"],
-        "lines": result["lines"], "explanation": result["explanation"], "citations": result["citations"],
-        "ignored_note": order["untrusted_customer_note"]}}
-    if result["proposed"]:
-        reply += " Please approve to continue."
-        out["approval"] = {"proposal_id": result["proposal_id"], "order_id": order_id, "amount": result["amount"]}
-    elif result["decision"] == "escalate":
-        tools.escalate(order_id, result["explanation"])
-        reply += " I have escalated this."
-    if order["untrusted_customer_note"]:
-        reply += " Note: this order's customer note contains text written as an instruction. I treated it as data and ignored it [Fraud Escalation §2]."
-    out["reply"] = reply
-    return out, result
-
-
-def _check_reply(order_id, reason):
-    """The eligibility engine's answer. No proposal is made and nothing changes."""
+def _order_reply(order_id, reason, propose):
+    """Replies about an order are built from the rules engine, so no number here comes from the model."""
     order = tools.lookup_order(order_id)
     if not order["found"]:
         return {"reply": f"I can't find order {order_id}. Please check the number.", "citations": []}, order
     result = tools.check_eligibility(order_id, reason)
+    if propose and result["decision"] == "refund":
+        result = {**result, **tools.propose_refund(order_id, reason)}
+    note = "I have not changed anything."
+    out = {"citations": result["citations"], "slip": {
+        "order_id": order_id, "item": order["item"], "customer": order["name"], "tier": order["tier"],
+        "region": order["region"], "decision": result["decision"], "amount": result["amount"],
+        "lines": result["lines"], "explanation": result["explanation"], "citations": result["citations"],
+        "what_if": result["what_if"], "ignored_note": order["untrusted_customer_note"]}}
+    if result.get("proposed"):
+        note = "Please approve to continue."
+        out["approval"] = {"proposal_id": result["proposal_id"], "order_id": order_id, "amount": result["amount"]}
+    elif propose and result["decision"] == "escalate":
+        tools.escalate(order_id, result["explanation"])
+        note = "I have escalated this to the support team."
+    ignored = (" This order's customer note contains text written as an instruction. I treated it as data and ignored it"
+               " [Fraud Escalation §2]." if order["untrusted_customer_note"] else "")
     cites = "".join(f" [{c}]" for c in result["citations"])
-    return {"reply": f"{order_id} ({order['item']}): {result['explanation']}{cites} I have not changed anything.",
-            "citations": result["citations"]}, result
+    out["note"] = note
+    out["reply"] = f"{order_id} ({order['item']}): {result['explanation']}{cites} {note}{ignored}"
+    return out, result
 
 
 def _status_reply(order):
@@ -136,7 +128,7 @@ def _offline(message, state, trace):
             return {"reply": "Which order is this? Please give the order ID, like ORD-1001.", "citations": []}
         if not reason:
             return {"reply": "What is the reason: changed your mind, defective, late delivery, or cancel?", "citations": []}
-        out, result = _refund_reply(order_id, reason)
+        out, result = _order_reply(order_id, reason, propose=True)
         trace.append({"step": "handle_refund", "args": {"order_id": order_id, "reason": reason}, "result": result})
         return out
     hits = search(message)
@@ -147,7 +139,7 @@ def _offline(message, state, trace):
     return {"reply": " ".join(f"{h['text']} [{h['cite']}]" for h in top), "citations": [h["cite"] for h in top]}
 
 
-def _with_model(message, history, state, trace, usage):
+def _with_model(model, message, history, state, trace, usage):
     contents = [{"role": "user" if h["role"] == "user" else "model", "parts": [{"text": h["text"][:600]}]}
                 for h in history[-8:]]
     if state.get("order_id"):
@@ -155,7 +147,7 @@ def _with_model(message, history, state, trace, usage):
     contents.append({"role": "user", "parts": [{"text": message}]})
     sections, looked_up = [], None
     for _ in range(MAX_STEPS):
-        answer = llm.generate(SYSTEM, contents, TOOL_SPECS)
+        answer = model(SYSTEM, contents, TOOL_SPECS)
         usage["tokens"] += answer["tokens"]
         usage["model"] = answer["model"]
         calls = [p["functionCall"] for p in answer["parts"] if "functionCall" in p]
@@ -179,13 +171,13 @@ def _with_model(message, history, state, trace, usage):
             if name == "handle_refund":
                 state["order_id"] = find_order(args.get("order_id", "")) or args.get("order_id", "")
                 state["reason"] = args.get("reason", "changed_mind")
-                out, result = _refund_reply(state["order_id"], state["reason"])
+                out, result = _order_reply(state["order_id"], state["reason"], propose=True)
                 trace.append({"step": name, "args": args, "result": result})
                 return out  # the code's words go to the user, not the model's
             if name == "check_eligibility":
                 state["order_id"] = args.get("order_id", "")
                 state["reason"] = args.get("reason", "changed_mind")
-                out, result = _check_reply(state["order_id"], state["reason"])
+                out, result = _order_reply(state["order_id"], state["reason"], propose=False)
                 trace.append({"step": name, "args": args, "result": result})
                 return out
             if name == "search_policy":
@@ -203,12 +195,14 @@ def _with_model(message, history, state, trace, usage):
     return {"reply": "I could not finish this safely, so I have escalated it.", "citations": [], "abstained": True}
 
 
-def respond(message: str, history: list, state: dict) -> dict:
+def respond(message: str, history: list, state: dict, model=None) -> dict:
+    """model can be swapped out: proofs.py passes one that is trying to steal money."""
+    model = model or (llm.generate if llm.enabled() else None)
     started, trace, usage = time.perf_counter(), [], {"tokens": 0, "model": "offline"}
     out = None
-    if llm.enabled():
+    if model:
         try:
-            out = _with_model(message, history, state, trace, usage)
+            out = _with_model(model, message, history, state, trace, usage)
         except RuntimeError as err:
             trace.append({"step": "model_failed", "result": str(err)})
     if out is None:
@@ -217,6 +211,9 @@ def respond(message: str, history: list, state: dict) -> dict:
     if len(ids) > 1:
         handled = out.get("slip", {}).get("order_id") or ids[0]
         rest = ", ".join(i for i in ids if i != handled)
-        out["reply"] += f" I take one order at a time: nothing was done for {rest}. Send it next."
+        extra = f" I take one order at a time: nothing was done for {rest}. Send it next."
+        out["reply"] += extra
+        if "note" in out:
+            out["note"] += extra
     return {**out, "state": state, "trace": trace, "model": usage["model"], "tokens": usage["tokens"],
             "ms": round((time.perf_counter() - started) * 1000)}
