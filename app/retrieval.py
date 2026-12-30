@@ -31,7 +31,14 @@ _DF = Counter(w for c in CHUNKS for w in set(c["words"]))
 _AVG = sum(len(c["words"]) for c in CHUNKS) / len(CHUNKS)
 
 
+# Customers say "how long". The policy says "time".
+SAME = {"how long": "time", "when will": "time", "timeline": "time"}
+
+
 def search(query: str, k: int = 4) -> list:
+    query = query.lower()
+    for said, written in SAME.items():
+        query = re.sub(rf"\b{said}\b", written, query)
     results = []
     for c in CHUNKS:
         tf, score = Counter(c["words"]), 0.0
