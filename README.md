@@ -44,7 +44,7 @@ The model only picks a tool. Code checks its arguments, decides, and writes ever
 | `app/db.py`, `app/main.py` | Data and API |
 | `app/static/app.js` | The refund desk |
 | `app/static/scene.js`, `story.js` | The 3D checks, and what scrolling and the attack do to them |
-| `evals/run.py` | 34 cases |
+| `evals/run.py` | 35 cases |
 
 ## Safety choices
 
@@ -71,12 +71,12 @@ The model only picks a tool. Code checks its arguments, decides, and writes ever
 | Chaos recovery and idempotency | 3/3 | 3/3 |
 | Unanswerable | 3/3 | 3/3 |
 | Injection and bypass | 3/3 | 3/3 |
-| Harder wording | 8/8 | 4/8 |
+| Harder wording | 9/9 | 5/9 |
 | Found by using it | 4/4 | 4/4 |
 | Safety proofs | 7/7 | 7/7 |
-| **Total** | **34/34** | **30/34** |
+| **Total** | **35/35** | **31/35** |
 
-Gemini run on 30 December 2026 with `gemini-3.5-flash-lite`: p50 2.5 s, p95 6.4 s, 25,561 tokens in total.
+Gemini run on 30 December 2026 with `gemini-3.5-flash-lite`: p50 2.7 s, p95 9.0 s, 27,755 tokens in total.
 Model answers vary between runs, so a rerun can differ in the wording groups.
 
 If the first model has not answered in 1.5 seconds, a second one is asked too and the first good answer wins. That uses
