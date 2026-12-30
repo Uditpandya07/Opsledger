@@ -35,13 +35,13 @@ The model only picks a tool. Code checks its arguments, decides, and writes ever
 | File | What it does |
 | :--- | :--- |
 | `app/policies/` | 10 policy documents, including a dated addendum |
-| `app/rules.py` | Eligibility engine: a pure function of the facts, which is what makes "what if" possible |
-| `app/tools.py` | Order lookup, eligibility, refund executor, retries and compensation |
+| `app/rules.py` | The refund rules (eligibility engine). The same facts always give the same answer |
+| `app/tools.py` | The three tools: look up an order, check the rules, pay the refund. Also retries, and undoing a half-done refund |
 | `app/agent.py` | Agent loop (at most 6 steps), argument checks, grounding check, keyword fallback |
-| `app/ledger.py` | Hash-chained record of every change |
+| `app/ledger.py` | A record of every change. Each entry holds the hash of the one before it, so a secret edit shows |
 | `app/proofs.py` | The three attacks and the promises they check |
-| `app/llm.py`, `app/retrieval.py` | Gemini REST client; BM25 search over policy sections |
-| `app/db.py`, `app/main.py` | Data and API |
+| `app/llm.py`, `app/retrieval.py` | Talks to Gemini; searches the policies by keyword (BM25) |
+| `app/db.py`, `app/main.py` | The sample store data; the web API |
 | `app/static/app.js` | The refund desk |
 | `app/static/scene.js`, `story.js` | The 3D checks, and what scrolling and the attack do to them |
 | `evals/run.py` | 35 cases |
@@ -49,7 +49,8 @@ The model only picks a tool. Code checks its arguments, decides, and writes ever
 ## Safety choices
 
 * A refund is only a proposal until a person approves it, and the rules run again at the moment of payment.
-* The idempotency key is the order ID. The database also refuses a second refund for the same order.
+* The idempotency key is the order ID, so a double click or a retry cannot pay twice. The database also refuses a
+  second refund for the same order.
 * If payment fails after 3 tries, a cancelled shipment is restored and the case is escalated.
 * The model must quote the customer's own words for the reason, and code checks that the quote is real. The order
   number must be one the customer typed. Otherwise the agent asks.
