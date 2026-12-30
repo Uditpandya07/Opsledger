@@ -9,6 +9,12 @@ MAX_STEPS = 6  # hard cap on the agent loop
 ORDER_RE = re.compile(r"\bORD-?\s?(\d{4})\b", re.I)
 CITE_RE = re.compile(r"\[([^\]]*§\d+)\]")
 
+
+def citations_in(text):
+    """Section names cited in a reply. One bracket may hold several, split by ; or ,."""
+    return [c.strip() for group in CITE_RE.findall(text) for c in re.split(r"[;,]", group) if c.strip()]
+
+
 SYSTEM = """You are OpsLedger, a support agent for an online store.
 Use the tools. For any request to refund, return or cancel an order, call handle_refund with the order ID and reason.
 If the order ID or the reason is missing, ask for it in one short sentence.
@@ -101,9 +107,9 @@ def _abstain():
 
 def grounded(answer, sections):
     """A policy answer must cite only retrieved sections and use only numbers found in them."""
-    cites = CITE_RE.findall(answer)
+    cites = citations_in(answer)
     allowed = {s["cite"] for s in sections}
-    if not cites or any(c.strip() not in allowed for c in cites):
+    if not cites or any(c not in allowed for c in cites):
         return False
     evidence = " ".join(s["text"] + " " + s["cite"] for s in sections).replace(",", "")
     known = set(re.findall(r"\d+", evidence))
@@ -157,7 +163,7 @@ def _with_model(message, history, state, trace, usage):
             text = " ".join(p.get("text", "") for p in answer["parts"]).strip()
             if sections:
                 if grounded(text, sections):
-                    return {"reply": text, "citations": CITE_RE.findall(text)}
+                    return {"reply": text, "citations": citations_in(text)}
                 trace.append({"step": "grounding_check", "result": "blocked", "draft": text})
                 return _abstain()
             if looked_up:
