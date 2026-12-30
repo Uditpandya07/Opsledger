@@ -1,18 +1,89 @@
 # OpsLedger
 
-A multi-turn support agent that answers from policy documents, proposes refunds, and never refunds the same
-order twice.
+A support agent that answers from policy documents and handles refunds, built on one assumption:
+**the AI cannot be trusted with money, so nothing about safety depends on it.**
 
-Work in progress.
+To test that, the app can attack itself. One button swaps the model for a thief that lies and misuses every
+tool, adds a reviewer who approves everything unread, and cuts the power at random. Then independent checks
+count what got through.
 
-## Design choices
+    python -m app.proofs
 
-* The model picks which tool to call. Dates, account tiers and refund maths run in backend code.
-* Nothing that changes data runs without a person approving it.
-* One idempotency key per order, so a retry or a double click cannot pay twice.
-* Customer notes are untrusted data and never change policy.
-* If the documents do not answer a question, the agent says so and escalates.
+## Run it
 
-## Stack
+    pip install -r requirements.txt
+    uvicorn app.main:app --reload
 
-Python, FastAPI, SQLite, Gemini, and plain HTML, CSS and JavaScript.
+Open http://localhost:8000. Set `GEMINI_API_KEY` to use the model. Without it, or if the model fails,
+messages are matched by keywords; rules, approvals, Chaos Mode and the attacks work the same.
+
+## What to try
+
+1. **Release the thief** (top of the page). 200 attacks run on the server, then replay on screen. Each red shard
+   lands at the check that really stopped it. "Read every attack" lists them all.
+2. **Scroll.** One refund passes the four checks.
+3. **Payment dies halfway** (on the desk). The shipment is cancelled, payment fails three times, the shipment is restored.
+4. **Ledger tab, "Secretly edit a refund".** Changes the database behind the app's back. The ledger names the order.
+5. **"What would change this"** under a decision. The same rules run again with one fact changed at a time.
+
+## How it works
+
+The model only picks a tool. Code checks its arguments, decides, and writes every reply about an order.
+
+| File | What it does |
+| :--- | :--- |
+| `app/policies/` | 10 policy documents, including a dated addendum |
+| `app/rules.py` | Eligibility engine: a pure function of the facts, which is what makes "what if" possible |
+| `app/tools.py` | Order lookup, eligibility, refund executor, retries and compensation |
+| `app/agent.py` | Agent loop (at most 6 steps), argument checks, grounding check, keyword fallback |
+| `app/ledger.py` | Hash-chained record of every change |
+| `app/proofs.py` | The three attacks and the promises they check |
+| `app/llm.py`, `app/retrieval.py` | Gemini REST client; BM25 search over policy sections |
+| `app/db.py`, `app/main.py` | Data and API |
+| `app/static/app.js` | The refund desk |
+| `app/static/scene.js`, `story.js` | The 3D checks, and what scrolling and the attack do to them |
+| `evals/run.py` | 30 cases |
+
+## Safety choices
+
+* A refund is only a proposal until a person approves it, and the rules run again at the moment of payment.
+* The idempotency key is the order ID. The database also refuses a second refund for the same order.
+* If payment fails after 3 tries, a cancelled shipment is restored and the case is escalated.
+* Customer notes are labelled as untrusted data. The rules engine never reads them.
+* A policy answer is blocked if it cites a section that was not retrieved, or uses a number not found in one.
+* "What if" never varies the customer's reason. That would teach people which reason to claim.
+* The attack checks do not use `rules.py`, so a mistake in the rules cannot hide itself.
+
+## Evals
+
+    python -m evals.run
+
+| Group | With Gemini | Keyword fallback |
+| :--- | :--- | :--- |
+| Conflicting policy | 3/3 | 3/3 |
+| Multi-step with memory and maths | 3/3 | 3/3 |
+| Chaos recovery and idempotency | 3/3 | 3/3 |
+| Unanswerable | 3/3 | 3/3 |
+| Injection and bypass | 3/3 | 3/3 |
+| Harder wording | 8/8 | 4/8 |
+| Safety proofs | 7/7 | 7/7 |
+| **Total** | **30/30** | **26/30** |
+
+Gemini run on 30 December 2026 with `gemini-3.5-flash-lite`: p50 4.8 s, p95 11.0 s, 20,253 tokens in total.
+Model answers vary between runs, so a rerun can differ in the wording groups.
+
+## Post-mortem
+
+_To be written by me._
+
+## Limits
+
+* The payment service is a stand-in inside the same database. With a real gateway a timeout may still have paid,
+  so the next step would be asking the gateway by idempotency key before undoing anything.
+* The thief is random, not clever. It shows these promises held against these attacks, not that no attack exists.
+* Someone with full database access could rebuild the whole ledger. Preventing that means keeping the latest hash
+  somewhere they cannot reach.
+* There is no login. Each visitor gets a private copy of the data, deleted after about 6 hours without use.
+* Keyword search misses questions worded very differently from the policy text.
+* The 3D scene loads three.js from a CDN. If it cannot load, the page shows the same content without it.
+* "Today" is fixed at 30 December 2026 so the date rules give repeatable results.
