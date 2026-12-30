@@ -37,6 +37,8 @@ def evaluate(con, order_id: str, reason: str) -> dict:
 
 def decide(o: dict, reason: str) -> dict:
     """The policy itself. A pure function: the same facts always give the same answer."""
+    if reason not in REASONS:
+        return _result("escalate", 0, "That is not a reason the policy knows.", ["Support Escalation §1"])
     if o["already_refunded"]:
         return _result("deny", 0, "This order has already been refunded.", ["Payments §2"])
 

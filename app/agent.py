@@ -4,6 +4,7 @@ import time
 
 from . import llm, tools
 from .retrieval import search
+from .rules import REASONS
 
 MAX_STEPS = 6  # hard cap on the agent loop
 ORDER_RE = re.compile(r"\bORD-?\s?(\d{4})\b", re.I)
@@ -56,6 +57,18 @@ def find_reason(text):
         if re.search(words, t):
             return reason
     return None
+
+
+def _clean(args, need_reason=True):
+    """Check the model's arguments before any tool sees them. Returns (order_id, reason, question to ask)."""
+    raw = args.get("order_id")
+    order_id = find_order(raw) if isinstance(raw, str) else None
+    reason = args.get("reason")
+    if not order_id:
+        return None, None, "Which order is this? Please give the order ID, like ORD-1001."
+    if need_reason and reason not in REASONS:
+        return order_id, None, "What is the reason: changed your mind, defective, late delivery, or cancel?"
+    return order_id, reason, None
 
 
 def _order_reply(order_id, reason, propose):
@@ -168,24 +181,23 @@ def _with_model(model, message, history, state, trace, usage):
         results = []
         for call in calls:
             name, args = call["name"], call.get("args", {})
-            if name == "handle_refund":
-                state["order_id"] = find_order(args.get("order_id", "")) or args.get("order_id", "")
-                state["reason"] = args.get("reason", "changed_mind")
-                out, result = _order_reply(state["order_id"], state["reason"], propose=True)
+            if name in ("handle_refund", "check_eligibility", "lookup_order"):
+                order_id, reason, question = _clean(args, need_reason=name != "lookup_order")
+                if order_id:
+                    state["order_id"] = order_id
+                if question:
+                    trace.append({"step": name, "args": args, "result": "bad arguments, asked the person"})
+                    return {"reply": question, "citations": []}
+            if name in ("handle_refund", "check_eligibility"):
+                state["reason"] = reason
+                out, result = _order_reply(order_id, reason, propose=name == "handle_refund")
                 trace.append({"step": name, "args": args, "result": result})
                 return out  # the code's words go to the user, not the model's
-            if name == "check_eligibility":
-                state["order_id"] = args.get("order_id", "")
-                state["reason"] = args.get("reason", "changed_mind")
-                out, result = _order_reply(state["order_id"], state["reason"], propose=False)
-                trace.append({"step": name, "args": args, "result": result})
-                return out
             if name == "search_policy":
-                result = search(args.get("query", message))
+                result = search(str(args.get("query") or message))
                 sections += result
             elif name == "lookup_order":
-                state["order_id"] = args.get("order_id", "")
-                result = looked_up = tools.lookup_order(state["order_id"])
+                result = looked_up = tools.lookup_order(order_id)
             else:
                 result = {"error": "unknown tool"}
             trace.append({"step": name, "args": args, "result": result})
