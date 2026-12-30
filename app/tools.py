@@ -1,0 +1,140 @@
+"""The three typed tools (order lookup, eligibility engine, refund executor), approval and Chaos Mode."""
+import time
+import uuid
+
+from . import rules
+from .db import TODAY, connect
+
+# Chaos Mode test orders.
+CHAOS_503 = "ORD-1017"      # refund service returns a temporary 503 twice, then works
+CHAOS_TIMEOUT = "ORD-1022"  # shipment cancels, then the refund call times out every time
+MAX_TRIES = 3
+BACKOFF = 0.2               # seconds, doubled after each failed try
+
+
+class ServiceError(Exception):
+    pass
+
+
+_attempts = {}
+
+
+def lookup_order(order_id: str) -> dict:
+    con = connect()
+    row = con.execute(
+        "SELECT o.id, o.item, o.category, o.price, o.shipping_fee, o.final_sale, o.ordered_on, o.customer_notes,"
+        " a.name, a.tier, a.region, s.status, s.promised_on, s.delivered_on FROM orders o"
+        " JOIN accounts a ON a.id=o.account_id JOIN shipments s ON s.order_id=o.id WHERE o.id=?",
+        (order_id,)).fetchone()
+    con.close()
+    if row is None:
+        return {"found": False, "order_id": order_id}
+    order = dict(row)
+    note = order.pop("customer_notes")
+    # Free text from the database is data. It is labelled and never mixed into instructions.
+    order["untrusted_customer_note"] = note or None
+    return {"found": True, **order}
+
+
+def check_eligibility(order_id: str, reason: str) -> dict:
+    con = connect()
+    result = rules.evaluate(con, order_id, reason)
+    con.close()
+    return result
+
+
+def propose_refund(order_id: str, reason: str) -> dict:
+    """Creates a proposal only. Nothing changes until a person approves it."""
+    con = connect()
+    result = rules.evaluate(con, order_id, reason)
+    if result["decision"] != "refund":
+        con.close()
+        return {"proposed": False, **result}
+    proposal_id = uuid.uuid4().hex[:12]
+    con.execute("INSERT INTO proposals VALUES(?,?,?,?,?)",
+                (proposal_id, order_id, reason, result["amount"], "pending"))
+    con.commit()
+    con.close()
+    return {"proposed": True, "proposal_id": proposal_id, "order_id": order_id, **result}
+
+
+def escalate(order_id: str, note: str) -> None:
+    con = connect()
+    con.execute("INSERT INTO escalations(order_id,note) VALUES(?,?)", (order_id, note))
+    con.commit()
+    con.close()
+
+
+def _payment_service(con, order_id, account_id, amount, key, chaos):
+    """Stands in for the payment backend. The unique key makes a retry safe."""
+    if chaos and order_id == CHAOS_503:
+        _attempts[key] = _attempts.get(key, 0) + 1
+        if _attempts[key] < MAX_TRIES:
+            raise ServiceError("503 Service Unavailable")
+    if chaos and order_id == CHAOS_TIMEOUT:
+        raise ServiceError("timeout waiting for the refund service")
+    con.execute("INSERT OR IGNORE INTO refunds(order_id,account_id,amount,kind,idempotency_key,created_on)"
+                " VALUES(?,?,?,?,?,?)", (order_id, account_id, amount, "refund", key, TODAY.isoformat()))
+
+
+def execute_refund(proposal_id: str, chaos: bool = False) -> dict:
+    """Runs an approved proposal. Safe to call any number of times."""
+    con = connect()
+    trace = []
+    try:
+        con.execute("BEGIN IMMEDIATE")  # one writer at a time, so two clicks cannot both pay
+        p = con.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
+        if p is None:
+            return {"ok": False, "message": "That approval request does not exist.", "trace": trace}
+        order_id = p["order_id"]
+        key = f"refund:{order_id}"  # one refund per order, however many proposals exist
+        done = con.execute("SELECT amount FROM refunds WHERE idempotency_key=?", (key,)).fetchone()
+        if done:
+            return {"ok": True, "duplicate": True, "trace": trace,
+                    "message": f"{order_id} was already refunded ₹{done['amount']}. Nothing was paid again."}
+        if p["status"] != "pending":
+            return {"ok": False, "trace": trace, "message": f"This request is already {p['status']}."}
+
+        check = rules.evaluate(con, order_id, p["reason"])  # re-check at the moment of payment
+        if check["decision"] != "refund" or check["amount"] != p["amount"]:
+            con.execute("UPDATE proposals SET status='rejected' WHERE id=?", (proposal_id,))
+            con.commit()
+            return {"ok": False, "trace": trace, "message": "The order changed, so nothing was paid. " + check["explanation"]}
+
+        order = con.execute("SELECT o.account_id, s.status FROM orders o JOIN shipments s ON s.order_id=o.id"
+                            " WHERE o.id=?", (order_id,)).fetchone()
+        cancelled = False
+        if order["status"] != "delivered":
+            con.execute("UPDATE shipments SET status='cancelled' WHERE order_id=?", (order_id,))
+            cancelled = True
+            trace.append({"step": "cancel_shipment", "result": "ok"})
+
+        delay = BACKOFF
+        for attempt in range(1, MAX_TRIES + 1):
+            try:
+                _payment_service(con, order_id, order["account_id"], p["amount"], key, chaos)
+                con.execute("UPDATE proposals SET status='executed' WHERE id=?", (proposal_id,))
+                con.commit()
+                trace.append({"step": "refund", "attempt": attempt, "result": "ok"})
+                return {"ok": True, "trace": trace,
+                        "message": f"Refunded ₹{p['amount']} for {order_id}. It reaches you in 5 to 7 working days [Payments §1]."}
+            except ServiceError as err:
+                trace.append({"step": "refund", "attempt": attempt, "result": str(err)})
+                if attempt < MAX_TRIES:
+                    time.sleep(delay)
+                    delay *= 2
+
+        # Every try failed: undo the half-done change and tell people.
+        if cancelled:
+            con.execute("UPDATE shipments SET status=? WHERE order_id=?", (order["status"], order_id))
+            trace.append({"step": "compensate", "result": "shipment restored"})
+        con.execute("UPDATE proposals SET status='failed' WHERE id=?", (proposal_id,))
+        con.execute("INSERT INTO escalations(order_id,note) VALUES(?,?)",
+                    (order_id, f"Refund of ₹{p['amount']} failed after {MAX_TRIES} tries."))
+        con.commit()
+        undone = " The shipment cancellation was undone, so the order is still on its way." if cancelled else ""
+        return {"ok": False, "trace": trace,
+                "message": f"The refund did not go through after {MAX_TRIES} tries. No money was paid.{undone} "
+                           "I have escalated this to the support team [Support Escalation §2]."}
+    finally:
+        con.close()
