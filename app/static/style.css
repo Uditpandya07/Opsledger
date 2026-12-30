@@ -43,7 +43,6 @@ nav > * { pointer-events: auto; }
 nav a { text-decoration: none; font-weight: 550; }
 nav .brand { font-weight: 750; font-stretch: 118%; font-size: 19px; margin-right: auto; }
 nav .button { display: grid; place-items: center; }
-button.link { background: none; color: var(--ink); padding: 0; text-decoration: underline; text-underline-offset: 4px; }
 nav.away { opacity: 0; visibility: hidden; transition: opacity 200ms, visibility 0s 200ms; }
 
 /* The glass walls */
@@ -228,7 +227,7 @@ dialog::backdrop { background: #121b3099; }
   .deskhead h2 { font-size: 32px; }
 }
 
-/* No WebGL, or the visitor prefers less motion: the same story as an ordinary page. */
+/* No WebGL: the same story as an ordinary page. */
 .still .journey { height: auto; }
 .still .stage { position: relative; height: auto; overflow: visible; padding-bottom: 40px; }
 .still #scene { height: 100vh; }
@@ -236,4 +235,3 @@ dialog::backdrop { background: #121b3099; }
 .still .hero, .still .raid { position: relative; top: 0; bottom: auto; transform: none; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; }
 .still .hero:has(+ .raid:not([hidden])) { display: none; }
 .still .check { position: relative; inset: auto; margin: 0 clamp(20px, 4vw, 64px) 72px; width: auto; max-width: 820px; opacity: 1; }
-.calm *, .calm *::before, .calm *::after { animation: none !important; transition: none !important; }

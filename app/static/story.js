@@ -2,7 +2,6 @@
 // Uses the helpers api(), el() and $() from app.js, which loads first.
 const page = document.documentElement, journey = document.querySelector(".journey");
 const checks = [...document.querySelectorAll(".check")], labels = [...document.querySelectorAll("#labels li")];
-const calm = page.classList.contains("calm"); // set in index.html when the computer asks for less motion
 let scene = null, position = 0, raiding = false, stopped = [0, 0, 0, 0];
 
 const target = () => Math.min(1, Math.max(0, scrollY / (journey.offsetHeight - innerHeight)));
@@ -60,7 +59,7 @@ async function raid() {
       shown = performance.now();
       $("raidLine").replaceChildren(el("b", {}, move.tried), el("span", { class: move.check ? "stopped" : "paid" }, move.result));
     };
-    if (scene && !calm) {
+    if (scene) {
       scene.attack(r.log, 11, land);
       await pause(13600);
     } else r.log.forEach(land);
@@ -93,10 +92,8 @@ addEventListener("scroll", () => { if (raiding && scrollY > 120) leave(); }, { p
 const topBar = () => $("nav").classList.toggle("away", $("desk").getBoundingClientRect().top < 60);
 addEventListener("scroll", topBar, { passive: true });
 topBar();
-$("motion").hidden = !calm;
-$("motion").onclick = () => { localStorage.motion = "on"; location.reload(); };
 
-// Without WebGL, or when the visitor prefers less motion, the same words appear as an ordinary page.
+// Without WebGL the same words appear as an ordinary page.
 try {
   await document.fonts.load("700 78px Archivo");
   const { createScene } = await import("./scene.js");
@@ -105,11 +102,10 @@ try {
   console.warn("The 3D scene is off:", err);
   $("scene").hidden = true;
 }
-if (scene && !calm) {
+if (scene) {
   position = target();
   frame();
 } else {
   page.classList.add("still");
-  scene?.draw(0);
 }
 page.classList.add("ready");
