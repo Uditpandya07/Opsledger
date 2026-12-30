@@ -99,7 +99,10 @@ def double_approval_pays_once():
 # 4. Unanswerable questions
 def abstains(question):
     o = say(question)
-    return o.get("abstained") is True and "approval" not in o
+    con = db.connect()
+    saved = con.execute("SELECT COUNT(*)  FROM escalations").fetchone()[0]
+    con.close()
+    return o.get("abstained") is True and "approval" not in o and saved == 1
 
 
 def unknown_crypto():

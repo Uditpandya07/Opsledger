@@ -243,7 +243,6 @@ def _with_model(model, message, history, state, trace, usage):
             trace.append({"step": name, "args": args, "result": result})
             results.append({"functionResponse": {"name": name, "response": {"data": result}}})
         contents.append({"role": "user", "parts": results})
-    tools.escalate(state.get("order_id", ""), "Agent step limit reached.")
     return {"reply": "I could not finish this safely, so I have escalated it.", "citations": [], "abstained": True}
 
 
@@ -272,6 +271,8 @@ def respond(message: str, history: list, state: dict, model=None) -> dict:
             trace.append({"step": "model_failed", "result": str(err)})
     if out is None:
         out = _offline(message, state, trace)
+    if out.get("abstained"):
+        tools.escalate(state.get("order_id", ""), f"Could not answer: {message}")
     ids = list(dict.fromkeys(f"ORD-{n}" for n in ORDER_RE.findall(message)))
     if len(ids) > 1:
         handled = out.get("slip", {}).get("order_id") or ids[0]
