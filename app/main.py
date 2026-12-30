@@ -1,6 +1,7 @@
-"""FastAPI app: one screen, chat, approval, and read-only tables. Every visitor gets a private database."""
+"""FastAPI app: one screen, chat, approval, read-only tables and the three proofs. Every visitor gets a private database."""
 import re
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -10,13 +11,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent, db, ledger, llm, tools
+from . import agent, db, ledger, llm, proofs, tools
 from .retrieval import CHUNKS
 
 app = FastAPI(title="OpsLedger")
 SANDBOXES = Path(tempfile.gettempdir()) / "opsledger"
 SANDBOXES.mkdir(exist_ok=True)
 MAX_AGE = 6 * 3600  # seconds before an unused sandbox is deleted
+proof_running = threading.Lock()
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
@@ -91,6 +93,15 @@ def tables():
            "llm": llm.enabled()}
     con.close()
     return out
+
+
+@app.post("/api/proofs/{name}")
+def run_proof(name: str):
+    """Runs on a throwaway database, one at a time so visitors cannot overload the server."""
+    if name not in proofs.ALL:
+        raise HTTPException(404, "There is no such proof.")
+    with proof_running:
+        return proofs.ALL[name]()
 
 
 @app.post("/api/tamper", dependencies=[Depends(sandbox)])
