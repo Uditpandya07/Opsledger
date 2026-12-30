@@ -207,5 +207,10 @@ def respond(message: str, history: list, state: dict) -> dict:
             trace.append({"step": "model_failed", "result": str(err)})
     if out is None:
         out = _offline(message, state, trace)
+    ids = list(dict.fromkeys(f"ORD-{n}" for n in ORDER_RE.findall(message)))
+    if len(ids) > 1:
+        handled = out.get("slip", {}).get("order_id") or ids[0]
+        rest = ", ".join(i for i in ids if i != handled)
+        out["reply"] += f" I take one order at a time: nothing was done for {rest}. Send it next."
     return {**out, "state": state, "trace": trace, "model": usage["model"], "tokens": usage["tokens"],
             "ms": round((time.perf_counter() - started) * 1000)}
