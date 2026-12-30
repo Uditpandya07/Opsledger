@@ -93,8 +93,7 @@ refund on ORD-1002. Two safety tests failed: `thief_gets_nothing` and `made_up_r
 "changed my mind".
 
 **The change.** In `_clean()` in `agent.py`, the code now checks the order ID and reason before any order tool runs. In
-`decide()` in `rules.py`, any unknown reason goes to a person and pays ₹0. Safety tests went from 5/7 before to 7/7
-after.
+`decide()` in `rules.py`, any unknown reason goes to a person and pays ₹0. Safety tests went from 5/7 to 7/7.
 
 ### Failure 2: The agent did not know how long a refund takes
 
@@ -106,12 +105,12 @@ the question to support. The right answer in our policy is 5 to 7 working days. 
 words like "how long" and "timeline".
 
 **The change.** In `retrieval.py`, a new `SAME` list maps "how long", "when will", and "timeline" to "time". Evals went
-to 35/35 after, and the live site got this question right 12 times out of 12.
+from 34/35 to 35/35, and the live site got this question right 12 times out of 12.
 
 ### What I learned
 
 Code should never trust what an AI sends without checking it against strict rules first. Also, one passing test run is
-not enough proof because an AI changes its search words each time.
+not enough proof, because an AI changes its search words each time.
 
 ## Limits
 
