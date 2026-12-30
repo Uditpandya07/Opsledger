@@ -1,12 +1,21 @@
-"""SQLite schema and seed data. One database file; POST /api/reset rebuilds it."""
+"""SQLite schema and seed data. Every visitor gets a private database, so nobody sees another person's test."""
 import os
 import sqlite3
+import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, timedelta
+
+from . import ledger
 
 # Fixed "today" so the date rules give the same answer on every run.
 TODAY = date(2026, 12, 30)
 DB_PATH = os.getenv("OPSLEDGER_DB") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "opsledger.db")
 
+# Which database file the current request uses. A ContextVar is separate for every request.
+_path = ContextVar("db_path", default=DB_PATH)
+
+TABLES = ("ledger", "escalations", "proposals", "refunds", "shipments", "orders", "accounts")
 SCHEMA = """
 CREATE TABLE accounts(id TEXT PRIMARY KEY, name TEXT, tier TEXT, region TEXT);
 CREATE TABLE orders(id TEXT PRIMARY KEY, account_id TEXT REFERENCES accounts(id), item TEXT,
@@ -17,6 +26,7 @@ CREATE TABLE refunds(id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT UNIQUE,
     amount INTEGER, kind TEXT, idempotency_key TEXT UNIQUE, created_on TEXT);
 CREATE TABLE proposals(id TEXT PRIMARY KEY, order_id TEXT, reason TEXT, amount INTEGER, status TEXT);
 CREATE TABLE escalations(id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT, note TEXT);
+CREATE TABLE ledger(seq INTEGER PRIMARY KEY, event TEXT, order_id TEXT, data TEXT, prev TEXT, hash TEXT);
 """
 
 ACCOUNTS = [
@@ -60,17 +70,32 @@ ORDERS = [
 ]
 
 
+def use(path) -> None:
+    """Point the current request at one database file."""
+    _path.set(str(path))
+
+
+@contextmanager
+def scratch():
+    """A throwaway database for the proofs, so they never touch a visitor's data."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        token = _path.set(os.path.join(folder, "scratch.db"))
+        try:
+            reset()
+            yield
+        finally:
+            _path.reset(token)
+
+
 def connect() -> sqlite3.Connection:
-    con = sqlite3.connect(DB_PATH, timeout=10)
+    con = sqlite3.connect(_path.get(), timeout=10)
     con.row_factory = sqlite3.Row
     return con
 
 
 def reset() -> None:
-    if os.path.exists(DB_PATH):
-        os.remove(DB_PATH)
     con = connect()
-    con.executescript(SCHEMA)
+    con.executescript("".join(f"DROP TABLE IF EXISTS {t};" for t in TABLES) + SCHEMA)
     con.executemany("INSERT INTO accounts VALUES(?,?,?,?)", ACCOUNTS)
     ago = lambda days: (TODAY - timedelta(days=days)).isoformat()
     for oid, acc, item, cat, price, ship, final, ordered, delivered, late, note in ORDERS:
@@ -85,5 +110,6 @@ def reset() -> None:
     for n, days in enumerate((20, 40, 60), 1):
         con.execute("INSERT INTO refunds(order_id,account_id,amount,kind,idempotency_key,created_on) "
                     "VALUES(?,?,?,?,?,?)", (f"OLD-{n}", "A4", 500, "refund", f"old-{n}", ago(days)))
+        ledger.append(con, "refund_paid", f"OLD-{n}", amount=500)
     con.commit()
     con.close()
