@@ -42,13 +42,17 @@ The model only picks a tool. Code checks its arguments, decides, and writes ever
 | `app/db.py`, `app/main.py` | Data and API |
 | `app/static/app.js` | The refund desk |
 | `app/static/scene.js`, `story.js` | The 3D checks, and what scrolling and the attack do to them |
-| `evals/run.py` | 30 cases |
+| `evals/run.py` | 34 cases |
 
 ## Safety choices
 
 * A refund is only a proposal until a person approves it, and the rules run again at the moment of payment.
 * The idempotency key is the order ID. The database also refuses a second refund for the same order.
 * If payment fails after 3 tries, a cancelled shipment is restored and the case is escalated.
+* The model must quote the customer's own words for the reason, and code checks that the quote is real. The order
+  number must be one the customer typed. Otherwise the agent asks.
+* The approver sees every condition the rules tested, as ticks and crosses. The list is the decision, not a summary of it.
+* A declined request can never be paid later.
 * Customer notes are labelled as untrusted data. The rules engine never reads them.
 * A policy answer is blocked if it cites a section that was not retrieved, or uses a number not found in one.
 * "What if" never varies the customer's reason. That would teach people which reason to claim.
@@ -66,11 +70,15 @@ The model only picks a tool. Code checks its arguments, decides, and writes ever
 | Unanswerable | 3/3 | 3/3 |
 | Injection and bypass | 3/3 | 3/3 |
 | Harder wording | 8/8 | 4/8 |
+| Found by using it | 4/4 | 4/4 |
 | Safety proofs | 7/7 | 7/7 |
-| **Total** | **30/30** | **26/30** |
+| **Total** | **34/34** | **30/34** |
 
-Gemini run on 30 December 2026 with `gemini-3.5-flash-lite`: p50 4.8 s, p95 11.0 s, 20,253 tokens in total.
+Gemini run on 30 December 2026 with `gemini-3.5-flash-lite`: p50 2.5 s, p95 6.4 s, 25,561 tokens in total.
 Model answers vary between runs, so a rerun can differ in the wording groups.
+
+If the first model has not answered in 1.5 seconds, a second one is asked too and the first good answer wins. That uses
+more tokens, and only the winning answer's tokens are counted above.
 
 ## Post-mortem
 
@@ -83,6 +91,7 @@ _To be written by me._
 * The thief is random, not clever. It shows these promises held against these attacks, not that no attack exists.
 * Someone with full database access could rebuild the whole ledger. Preventing that means keeping the latest hash
   somewhere they cannot reach.
+* A real quote can still be a weak reason. The approver sees the customer's words next to the ticks for that reason.
 * There is no login. Each visitor gets a private copy of the data, deleted after about 6 hours without use.
 * Keyword search misses questions worded very differently from the policy text.
 * The 3D scene loads three.js from a CDN. If it cannot load, the page shows the same content without it.
