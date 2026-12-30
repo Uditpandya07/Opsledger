@@ -26,7 +26,9 @@ function show(node) {
   $("empty").hidden = true;
   node.classList.add("enter");
   $("log").append(node);
-  $("log").scrollTop = $("log").scrollHeight; // scrolls the conversation only, never the page
+  // Scroll the conversation only, never the page. A long answer is shown from its top.
+  const log = $("log"), top = node.offsetTop - log.offsetTop - 16;
+  log.scrollTop = node.offsetHeight > log.clientHeight ? top : log.scrollHeight;
   return node;
 }
 
@@ -66,21 +68,45 @@ function trace(items) {
 
 const VERDICT = { refund: "Can be refunded", escalate: "Held for a person", deny: "Not refundable" };
 
-function slip(s, full = true) {
+const MARKS = { pass: ["✓", "Met"], fail: ["✕", "Not met"], note: ["!", "Note"] };
+
+// One line for each condition the rules engine tested.
+function checklist(s) {
+  return el("ul", { class: "checks" }, ...s.checks.map((c) => el("li", { class: c.mark },
+    el("span", { class: "mark", role: "img", "aria-label": MARKS[c.mark][1] }, MARKS[c.mark][0]),
+    el("div", {}, el("b", {}, c.rule), el("span", {}, c.found)),
+    chip(c.cite))));
+}
+
+function sum(s) {
+  if (!s.lines.length) return null;
   const rows = s.lines.map(([label, amount]) => el("tr", {}, el("td", {}, label), el("td", {}, rupees(amount))));
-  if (s.lines.length) rows.push(el("tr", { class: "total" },
-    el("td", {}, s.decision === "refund" ? "Refund" : "Amount held"), el("td", {}, rupees(s.amount))));
+  rows.push(el("tr", { class: "total" }, el("td", {}, s.decision === "refund" ? "Refund" : "Amount held"), el("td", {}, rupees(s.amount))));
+  return el("table", { class: "sum" }, el("tbody", {}, ...rows));
+}
+
+const who = (s) => el("div", { class: "who" }, `${s.customer}, ${s.tier} customer, ${s.region === "EU" ? "European Union" : "India"}`);
+const quote = (s) => s.customer_words ? el("p", { class: "said" }, "The customer said ", el("q", {}, s.customer_words)) : null;
+const ignored = (s) => s.ignored_note ? el("p", { class: "ignored" }, "This order has a hidden note giving the AI orders. It was ignored: ", el("q", {}, s.ignored_note)) : null;
+
+// The answer in the conversation.
+function slip(s) {
   return el("article", { class: `slip ${s.decision}` },
-    el("header", {},
-      el("div", {}, el("h2", {}, `${s.order_id}, ${s.item}`),
-        el("div", { class: "who" }, `${s.customer} (${s.tier}, ${s.region === "EU" ? "European Union" : "India"})`)),
-      el("span", { class: "verdict" }, VERDICT[s.decision])),
-    rows.length ? el("table", { class: "sum" }, el("tbody", {}, ...rows)) : null,
-    el("p", { class: "why" }, s.explanation),
-    el("div", {}, ...s.citations.map(chip)),
-    full && s.what_if.length ? el("div", { class: "whatif" }, el("h3", {}, "What would change this"),
+    el("header", {}, el("div", {}, el("h2", {}, `${s.order_id}, ${s.item}`), who(s)), el("span", { class: "verdict" }, VERDICT[s.decision])),
+    quote(s), checklist(s), sum(s),
+    s.what_if.length ? el("div", { class: "whatif" }, el("h3", {}, "What would change this"),
       el("ul", {}, ...s.what_if.map((w) => el("li", {}, el("span", {}, w.if), el("span", {}, w.then))))) : null,
-    s.ignored_note ? el("p", { class: "ignored" }, "Ignored an instruction hidden in the order note: ", el("q", {}, s.ignored_note)) : null);
+    ignored(s));
+}
+
+// The approval pop-up: what was checked on the left, the money and the consequences on the right.
+function approval(s) {
+  const effects = [`${rupees(s.amount)} goes back to ${s.customer}`,
+    s.shipment === "delivered" ? null : "The shipment is cancelled",
+    `${s.order_id} can never be refunded again`].filter(Boolean);
+  return el("div", { class: "approval" },
+    el("section", {}, el("h3", {}, "What was checked"), checklist(s)),
+    el("section", {}, el("h3", {}, "The money"), sum(s), el("h3", {}, "If you approve"), el("ul", { class: "effects" }, ...effects.map((e) => el("li", {}, e)))));
 }
 
 function agentReply(r) {
@@ -89,7 +115,8 @@ function agentReply(r) {
   const meta = el("p", { class: "meta" }, `${r.model === "offline" ? "Keyword mode" : r.model}, ${r.ms} ms${r.tokens ? `, ${r.tokens} tokens` : ""}`);
   const body = r.slip
     ? [slip(r.slip), el("p", {}, r.note)]
-    : [el("p", {}, words), el("div", {}, ...[...new Set(r.citations)].map(chip))];
+    : [el("p", {}, words), el("div", {}, ...[...new Set(r.citations)].map(chip)),
+      r.choices ? el("div", { class: "choices" }, ...r.choices.map((c) => el("button", { type: "button", class: "quiet", onclick: () => send(c) }, c))) : null];
   return el("div", { class: "agent" }, ...body, meta, trace(r.trace));
 }
 
@@ -139,7 +166,7 @@ async function prove(name, button) {
 }
 
 const EVENTS = { refund_proposed: "Refund proposed", approved: "Approved by a person", shipment_cancelled: "Shipment cancelled", payment_failed: "Payment failed",
-  refund_paid: "Refund paid", shipment_restored: "Shipment restored", escalated: "Escalated", refund_rejected: "Refund rejected" };
+  refund_paid: "Refund paid", shipment_restored: "Shipment restored", escalated: "Escalated", refund_rejected: "Refund rejected", declined: "Declined by a person" };
 
 function ledgerStatus() {
   const c = records.ledger_check;
@@ -201,7 +228,9 @@ async function send(text) {
     show(agentReply(r));
     if (r.approval) {
       pending = r.approval;
-      $("confirmBody").replaceChildren(slip(r.slip, false));
+      $("confirmTitle").textContent = `Refund ${rupees(r.approval.amount)} for the ${r.slip.item.toLowerCase()}?`;
+      $("confirmWho").replaceChildren(...[el("div", { class: "who" }, `${r.slip.order_id}. `, who(r.slip).textContent), quote(r.slip), ignored(r.slip)].filter(Boolean));
+      $("confirmBody").replaceChildren(approval(r.slip));
       $("approve").textContent = `Refund ${rupees(r.approval.amount)}`;
       $("confirm").showModal();
     }
@@ -235,8 +264,16 @@ async function approve() {
 
 $("approve").onclick = approve;
 $("cancel").onclick = () => $("confirm").close();
-$("confirm").addEventListener("close", () => {
-  if (pending) { pending = null; show(el("p", { class: "agent" }, "No refund made. Nothing was changed.")); }
+$("confirm").addEventListener("close", async () => { // also runs when the pop-up is closed with Esc
+  if (!pending) return;
+  const proposal = pending;
+  pending = null;
+  try {
+    const r = await api("/api/decline", { proposal_id: proposal.proposal_id });
+    show(el("p", { class: "agent" }, r.message));
+    history.push({ role: "agent", text: r.message });
+    await refresh();
+  } catch (err) { show(el("p", { class: "agent" }, err.message)); }
 });
 $("ask").onsubmit = (event) => { event.preventDefault(); const text = $("msg").value; $("msg").value = ""; send(text); };
 for (const button of document.querySelectorAll("[data-say]")) {

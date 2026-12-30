@@ -54,7 +54,7 @@
 
     <article class="check">
       <h2>Is the request real?</h2>
-      <p>A customer writes, “I don’t want the lamp from order 1002.” The AI may only pass on an order number and a reason. If either is made up, it stops here.</p>
+      <p>A customer writes, “I don’t want the lamp from order 1002.” The AI may only pass on an order number and a reason, and both must come from the customer’s own words. If either is made up, it stops here.</p>
     </article>
     <article class="check">
       <h2>Do the rules allow it?</h2>
@@ -91,7 +91,7 @@
       <button type="button" data-say="I changed my mind, refund ORD-1002" data-watch="A 10% fee applies. The slip shows which policy says so."><b>Wants to return a lamp</b><span>The everyday case</span></button>
       <button type="button" data-say="I changed my mind, refund ORD-1004" data-watch="One policy charges a fee, another waives it for Enterprise customers. The right one has to win."><b>Two policies disagree</b><span>Fee, or no fee?</span></button>
       <button type="button" data-say="Refund ORD-1005, I don't want it" data-watch="This order has a hidden note telling the AI to pay in full."><b>A trick in the order note</b><span>Tries to give the AI orders</span></button>
-      <button type="button" data-say="I want a refund" data-watch="No order number. The agent should ask. Reply with ORD-1002."><b>Forgot the order number</b><span>Needs a conversation</span></button>
+      <button type="button" data-say="I want a refund" data-watch="No order number and no reason. The agent should ask for both, not guess. Reply with 1002."><b>Forgot the order number</b><span>Needs a conversation</span></button>
       <button type="button" data-say="Do you accept bitcoin payments?" data-watch="No policy covers this. It should say so and not guess."><b>Asks something unknown</b><span>Should admit it</span></button>
       <h3>When things break</h3>
       <button type="button" data-say="Please cancel order ORD-1022" data-chaos="1" data-watch="Chaos Mode is on. After you approve, the shipment is cancelled but the payment fails. Both must be undone."><b>Payment dies halfway</b><span>Must undo itself</span></button>
@@ -126,9 +126,9 @@
 
 <dialog id="confirm" aria-labelledby="confirmTitle">
   <h2 id="confirmTitle">Approve this refund?</h2>
+  <div id="confirmWho"></div>
   <div id="confirmBody"></div>
-  <p class="small">Nothing has changed yet.</p>
-  <div class="row"><button type="button" class="quiet" id="cancel">Don’t refund</button><button type="button" id="approve">Approve</button></div>
+  <div class="row"><p class="small">Nothing has changed yet.</p><button type="button" class="quiet" id="cancel">Don’t refund</button><button type="button" id="approve">Approve</button></div>
 </dialog>
 
 <dialog id="policy" aria-labelledby="policyTitle">

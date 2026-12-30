@@ -99,7 +99,7 @@ def _clean(args, said, state, need_reason=True):
     return order_id, reason, None
 
 
-def _order_reply(order_id, reason, propose):
+def _order_reply(order_id, reason, propose, words=""):
     """Replies about an order are built from the rules engine, so no number here comes from the model."""
     order = tools.lookup_order(order_id)
     if not order["found"]:
@@ -112,6 +112,7 @@ def _order_reply(order_id, reason, propose):
         "order_id": order_id, "item": order["item"], "customer": order["name"], "tier": order["tier"],
         "region": order["region"], "decision": result["decision"], "amount": result["amount"],
         "lines": result["lines"], "explanation": result["explanation"], "citations": result["citations"],
+        "checks": result["checks"], "customer_words": words, "shipment": order["status"], "price": order["price"],
         "what_if": result["what_if"], "ignored_note": order["untrusted_customer_note"]}}
     if result.get("proposed"):
         note = "Please approve to continue."
@@ -172,7 +173,7 @@ def _offline(message, state, trace):
             return {"reply": ASK_ORDER, "citations": []}
         if not reason:
             return {"reply": ASK_REASON.format(order_id), "citations": [], "choices": CHOICES}
-        out, result = _order_reply(order_id, reason, propose=True)
+        out, result = _order_reply(order_id, reason, True, message if find_reason(message) else "")
         trace.append({"step": "handle_refund", "args": {"order_id": order_id, "reason": reason}, "result": result})
         return out
     hits = search(message)
@@ -227,7 +228,7 @@ def _with_model(model, message, history, state, trace, usage):
                     return {"reply": question, "citations": [], **({"choices": CHOICES} if order_id else {})}
             if name in ("handle_refund", "check_eligibility"):
                 state["reason"] = reason
-                out, result = _order_reply(order_id, reason, propose=name == "handle_refund")
+                out, result = _order_reply(order_id, reason, name == "handle_refund", str(args.get("customer_words") or ""))
                 trace.append({"step": name, "args": args, "result": result})
                 return out  # the code's words go to the user, not the model's
             if name == "search_policy":

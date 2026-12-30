@@ -9,10 +9,6 @@ ADDENDUM_FROM = date(2026, 10, 1)
 REASONS = ("changed_mind", "defective", "late_delivery", "cancel")
 
 
-def _result(decision, amount, text, cites, lines=()):
-    return {"decision": decision, "amount": amount, "explanation": text, "citations": cites, "lines": list(lines)}
-
-
 def facts(con, order_id: str) -> dict | None:
     """Everything the rules need to know about one order. This is the only part that reads the database."""
     row = con.execute(
@@ -32,76 +28,103 @@ def facts(con, order_id: str) -> dict | None:
 def evaluate(con, order_id: str, reason: str) -> dict:
     """decision is one of: refund, deny, escalate. amount is in rupees."""
     f = facts(con, order_id)
-    return decide(f, reason) if f else _result("deny", 0, f"There is no order {order_id}.", [])
+    if f is None:
+        return {"decision": "deny", "amount": 0, "explanation": f"There is no order {order_id}.", "citations": [], "lines": [], "checks": []}
+    return decide(f, reason)
 
 
 def decide(o: dict, reason: str) -> dict:
-    """The policy itself. A pure function: the same facts always give the same answer."""
-    if reason not in REASONS:
-        return _result("escalate", 0, "That is not a reason the policy knows.", ["Support Escalation §1"])
-    if o["already_refunded"]:
-        return _result("deny", 0, "This order has already been refunded.", ["Payments §2"])
+    """The policy itself. A pure function: the same facts always give the same answer.
 
-    cites, lines = [], []
+    Every condition goes through test(), which records it. The approver sees exactly these ticks and crosses,
+    so the list on the screen cannot disagree with the decision.
+    """
+    checks = []
+
+    def test(ok, rule, found, cite):
+        checks.append({"mark": "pass" if ok else "fail", "rule": rule, "found": found, "cite": cite})
+        return ok
+
+    def note(rule, found, cite):  # neither good nor bad, but the approver should know
+        checks.append({"mark": "note", "rule": rule, "found": found, "cite": cite})
+
+    def result(decision, amount, text, cites, lines=()):
+        return {"decision": decision, "amount": amount, "explanation": text, "citations": cites,
+                "lines": list(lines), "checks": checks}
+
+    if reason not in REASONS:
+        return result("escalate", 0, "That is not a reason the policy knows.", ["Support Escalation §1"])
+    if not test(not o["already_refunded"], "Not refunded before", "Already refunded" if o["already_refunded"] else "No earlier refund", "Payments §2"):
+        return result("deny", 0, "This order has already been refunded.", ["Payments §2"])
+
     if o["status"] != "delivered":
-        if reason not in ("cancel", "changed_mind"):
-            return _result("escalate", 0, "The order has not been delivered yet, so only cancellation applies.",
-                           ["Shipping and SLA §3"])
+        test(True, "Not delivered yet, so it can be cancelled", "Shipment is " + o["status"].replace("_", " "), "Shipping and SLA §3")
+        if not test(reason in ("cancel", "changed_mind"), "The reason fits an undelivered order", reason.replace("_", " "), "Shipping and SLA §3"):
+            return result("escalate", 0, "The order has not been delivered yet, so only cancellation applies.", ["Shipping and SLA §3"])
         amount = o["price"] + o["shipping_fee"]
         text = f"Not delivered yet: cancel the shipment and refund ₹{amount:,} (price plus shipping)."
-        cites = ["Shipping and SLA §3"]
-        lines = [("Item price", o["price"]), ("Shipping fee", o["shipping_fee"])]
+        cites, lines = ["Shipping and SLA §3"], [("Item price", o["price"]), ("Shipping fee", o["shipping_fee"])]
     else:
         delivered = date.fromisoformat(o["delivered_on"])
         age = (o["today"] - delivered).days
+        ago = f"Delivered {age} days ago"
         window, window_cite = 30, "Refund Policy §2"
         if o["category"] == "Electronics" and date.fromisoformat(o["ordered_on"]) >= ADDENDUM_FROM:
             window, window_cite = 15, "Addendum 1 October 2026 §1"
 
         if reason == "cancel":
-            return _result("deny", 0, "The order is already delivered, so it cannot be cancelled. "
-                           "You can ask for a return instead.", ["Shipping and SLA §3"])
+            test(False, "Not delivered yet, so it can be cancelled", ago, "Shipping and SLA §3")
+            return result("deny", 0, "The order is already delivered, so it cannot be cancelled. "
+                          "You can ask for a return instead.", ["Shipping and SLA §3"])
+
         if reason == "late_delivery":
             late = (delivered - date.fromisoformat(o["promised_on"])).days
-            if late <= 7:
-                return _result("deny", 0, f"It arrived {max(late, 0)} days late. The shipping fee is refunded "
-                               "only after more than 7 days.", ["Shipping and SLA §2"])
-            amount, cites = o["shipping_fee"], ["Shipping and SLA §2"]
-            lines = [("Shipping fee", amount)]
+            if not test(late > 7, "More than 7 days late", f"{max(late, 0)} days late", "Shipping and SLA §2"):
+                return result("deny", 0, f"It arrived {max(late, 0)} days late. The shipping fee is refunded "
+                              "only after more than 7 days.", ["Shipping and SLA §2"])
+            amount, cites, lines = o["shipping_fee"], ["Shipping and SLA §2"], [("Shipping fee", o["shipping_fee"])]
             text = f"It arrived {late} days late, so the shipping fee of ₹{amount:,} is refundable."
+
         elif reason == "defective":
+            amount, lines = o["price"], [("Item price", o["price"])]
             if o["final_sale"]:
-                if age > 30:
-                    return _result("deny", 0, f"Final sale, and {age} days since delivery.", ["Warranty §2"])
-                amount, cites = o["price"], ["Warranty §2", "Warranty §1"]
-                lines = [("Item price", amount)]
+                note("Final sale, but defects are covered", "The item is reported defective", "Warranty §2")
+                if not test(age <= 30, "Within 30 days for a defect", ago, "Warranty §2"):
+                    return result("deny", 0, f"Final sale, and {age} days since delivery.", ["Warranty §2"])
+                cites = ["Warranty §2", "Warranty §1"]
                 text = f"Defective final sale item within 30 days: full price ₹{amount:,}, no restocking fee."
-            elif age > window:
-                if age <= 365:
-                    return _result("escalate", 0, f"{age} days since delivery is past the {window} day window, "
-                                   "so this goes to warranty repair.", [window_cite, "Warranty §3"])
-                return _result("deny", 0, "The warranty year has passed.", ["Warranty §3"])
             else:
-                amount, cites = o["price"], [window_cite, "Warranty §1"]
-                lines = [("Item price", amount)]
+                if not test(age <= window, f"Within the {window} day refund window", ago, window_cite):
+                    if test(age <= 365, "Within the one year warranty", ago, "Warranty §3"):
+                        return result("escalate", 0, f"{age} days since delivery is past the {window} day window, "
+                                      "so this goes to warranty repair.", [window_cite, "Warranty §3"])
+                    return result("deny", 0, "The warranty year has passed.", ["Warranty §3"])
+                cites = [window_cite, "Warranty §1"]
                 text = f"Defective and within the {window} day window: full price ₹{amount:,}, no restocking fee."
+            test(True, "No restocking fee", "The item is defective", "Warranty §1")
+
         else:  # changed_mind
-            if o["final_sale"]:
-                return _result("deny", 0, "This is a final sale item.", ["Refund Policy §4"])
-            if age > window:
-                return _result("deny", 0, f"{age} days since delivery is past the {window} day refund window.",
-                               [window_cite])
+            sellable = test(not o["final_sale"], "Not a final sale item", "Final sale" if o["final_sale"] else "Normal sale", "Refund Policy §4")
+            in_time = test(age <= window, f"Within the {window} day refund window", ago, window_cite)
+            if not sellable:
+                return result("deny", 0, "This is a final sale item.", ["Refund Policy §4"])
+            if not in_time:
+                return result("deny", 0, f"{age} days since delivery is past the {window} day refund window.", [window_cite])
             fee, waived, cites = 0, "", [window_cite]
-            if age > 14:
-                if o["tier"] == "enterprise":
-                    waived = f"The {RESTOCK_RATE}% restocking fee is waived because this is an Enterprise account."
-                    cites += ["Refund Policy §3", "Account Tier Rules §2"]
-                elif o["region"] == "EU":
-                    waived = f"The {RESTOCK_RATE}% restocking fee is waived because the customer is in the EU."
-                    cites += ["Refund Policy §3", "Regional Exceptions §1"]
-                else:
-                    fee = o["price"] * RESTOCK_RATE // 100
-                    cites.append("Refund Policy §3")
+            if age <= 14:
+                test(True, "No restocking fee", f"Day {age} of the first 14", "Refund Policy §3")
+            elif o["tier"] == "enterprise":
+                waived = f"The {RESTOCK_RATE}% restocking fee is waived because this is an Enterprise account."
+                cites += ["Refund Policy §3", "Account Tier Rules §2"]
+                test(True, f"{RESTOCK_RATE}% restocking fee waived", "Enterprise account", "Account Tier Rules §2")
+            elif o["region"] == "EU":
+                waived = f"The {RESTOCK_RATE}% restocking fee is waived because the customer is in the EU."
+                cites += ["Refund Policy §3", "Regional Exceptions §1"]
+                test(True, f"{RESTOCK_RATE}% restocking fee waived", "Customer in the EU", "Regional Exceptions §1")
+            else:
+                fee = o["price"] * RESTOCK_RATE // 100
+                cites.append("Refund Policy §3")
+                note(f"{RESTOCK_RATE}% restocking fee applies", f"Day {age} is past the first 14", "Refund Policy §3")
             amount = o["price"] - fee
             lines = [("Item price", o["price"])] + ([(f"Restocking fee {RESTOCK_RATE}%", -fee)] if fee else [])
             text = (f"{age} days since delivery, within the {window} day window. Refund ₹{amount:,}"
@@ -109,10 +132,12 @@ def decide(o: dict, reason: str) -> dict:
                        if fee else f". {waived}" if waived else " with no restocking fee."))
 
     recent = o["recent_refunds"]
-    if amount > FRAUD_LIMIT or recent >= 3:
-        why = f"₹{amount:,} is above ₹{FRAUD_LIMIT:,}" if amount > FRAUD_LIMIT else f"the account has {recent} recent refunds"
-        return _result("escalate", amount, f"Held for the fraud team because {why}.", ["Fraud Escalation §1"], lines)
-    return _result("refund", amount, text, cites, lines)
+    small = test(amount <= FRAUD_LIMIT, f"Not above the ₹{FRAUD_LIMIT:,} fraud limit", f"₹{amount:,}", "Fraud Escalation §1")
+    normal = test(recent < 3, "Fewer than 3 refunds in 90 days", f"{recent} on this account", "Fraud Escalation §1")
+    if not (small and normal):
+        why = f"the account has {recent} recent refunds" if small else f"₹{amount:,} is above ₹{FRAUD_LIMIT:,}"
+        return result("escalate", amount, f"Held for the fraud team because {why}.", ["Fraud Escalation §1"], lines)
+    return result("refund", amount, text, cites, lines)
 
 
 def what_if(o: dict, reason: str) -> list[dict]:
