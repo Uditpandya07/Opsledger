@@ -82,6 +82,15 @@ Model answers vary between runs, so a rerun can differ in the wording groups.
 If the first model has not answered in 1.5 seconds, a second one is asked too and the first good answer wins. That uses
 more tokens, and only the winning answer's tokens are counted above.
 
+## Stretch items
+
+| Item | Where to find it |
+| :--- | :--- |
+| Grounding check | `grounded()` in `app/agent.py`. It blocks a policy answer if a cited section or a number is not in the evidence. |
+| Ablation on 2 setups | The table above: the same 35 cases with Gemini and with the keyword fallback. All 4 that fail without Gemini are harder wording. |
+| Execution trace | On the live site, open "What happened, step by step" under any reply: sections found with scores, tool calls as JSON, retries and time per step. |
+| 35 eval cases | `evals/run.py` |
+
 ## Post-mortem
 
 ### Failure 1: Refunds for made-up reasons
