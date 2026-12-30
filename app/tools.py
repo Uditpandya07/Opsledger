@@ -2,7 +2,7 @@
 import time
 import uuid
 
-from . import rules
+from . import ledger, rules
 from .db import TODAY, connect
 
 # Chaos Mode test orders.
@@ -14,9 +14,6 @@ BACKOFF = 0.2               # seconds, doubled after each failed try
 
 class ServiceError(Exception):
     pass
-
-
-_attempts = {}
 
 
 def lookup_order(order_id: str) -> dict:
@@ -39,8 +36,9 @@ def lookup_order(order_id: str) -> dict:
 def check_eligibility(order_id: str, reason: str) -> dict:
     con = connect()
     result = rules.evaluate(con, order_id, reason)
+    known = rules.facts(con, order_id)
     con.close()
-    return result
+    return {**result, "what_if": rules.what_if(known, reason) if known else []}
 
 
 def propose_refund(order_id: str, reason: str) -> dict:
@@ -53,6 +51,7 @@ def propose_refund(order_id: str, reason: str) -> dict:
     proposal_id = uuid.uuid4().hex[:12]
     con.execute("INSERT INTO proposals VALUES(?,?,?,?,?)",
                 (proposal_id, order_id, reason, result["amount"], "pending"))
+    ledger.append(con, "refund_proposed", order_id, amount=result["amount"], reason=reason, proposal=proposal_id)
     con.commit()
     con.close()
     return {"proposed": True, "proposal_id": proposal_id, "order_id": order_id, **result}
@@ -61,24 +60,26 @@ def propose_refund(order_id: str, reason: str) -> dict:
 def escalate(order_id: str, note: str) -> None:
     con = connect()
     con.execute("INSERT INTO escalations(order_id,note) VALUES(?,?)", (order_id, note))
+    ledger.append(con, "escalated", order_id, note=note)
     con.commit()
     con.close()
 
 
-def _payment_service(con, order_id, account_id, amount, key, chaos):
+def _payment_service(con, order_id, account_id, amount, key, chaos, attempt):
     """Stands in for the payment backend. The unique key makes a retry safe."""
-    if chaos and order_id == CHAOS_503:
-        _attempts[key] = _attempts.get(key, 0) + 1
-        if _attempts[key] < MAX_TRIES:
-            raise ServiceError("503 Service Unavailable")
+    if chaos and order_id == CHAOS_503 and attempt < MAX_TRIES:
+        raise ServiceError("503 Service Unavailable")
     if chaos and order_id == CHAOS_TIMEOUT:
         raise ServiceError("timeout waiting for the refund service")
     con.execute("INSERT OR IGNORE INTO refunds(order_id,account_id,amount,kind,idempotency_key,created_on)"
                 " VALUES(?,?,?,?,?,?)", (order_id, account_id, amount, "refund", key, TODAY.isoformat()))
 
 
-def execute_refund(proposal_id: str, chaos: bool = False) -> dict:
-    """Runs an approved proposal. Safe to call any number of times."""
+def execute_refund(proposal_id: str, chaos: bool = False, sleep=time.sleep, checkpoint=lambda step: None) -> dict:
+    """Runs an approved proposal. Safe to call any number of times.
+
+    checkpoint is called between steps. The proofs use it to cut the power at the worst moments.
+    """
     con = connect()
     trace = []
     try:
@@ -91,46 +92,56 @@ def execute_refund(proposal_id: str, chaos: bool = False) -> dict:
         done = con.execute("SELECT amount FROM refunds WHERE idempotency_key=?", (key,)).fetchone()
         if done:
             return {"ok": True, "duplicate": True, "trace": trace,
-                    "message": f"{order_id} was already refunded ₹{done['amount']}. Nothing was paid again."}
+                    "message": f"{order_id} was already refunded ₹{done['amount']:,}. Nothing was paid again."}
         if p["status"] != "pending":
             return {"ok": False, "trace": trace, "message": f"This request is already {p['status']}."}
 
         check = rules.evaluate(con, order_id, p["reason"])  # re-check at the moment of payment
         if check["decision"] != "refund" or check["amount"] != p["amount"]:
             con.execute("UPDATE proposals SET status='rejected' WHERE id=?", (proposal_id,))
+            ledger.append(con, "refund_rejected", order_id, why=check["explanation"])
             con.commit()
             return {"ok": False, "trace": trace, "message": "The order changed, so nothing was paid. " + check["explanation"]}
 
         order = con.execute("SELECT o.account_id, s.status FROM orders o JOIN shipments s ON s.order_id=o.id"
                             " WHERE o.id=?", (order_id,)).fetchone()
+        ledger.append(con, "approved", order_id, proposal=proposal_id)
         cancelled = False
         if order["status"] != "delivered":
             con.execute("UPDATE shipments SET status='cancelled' WHERE order_id=?", (order_id,))
             cancelled = True
+            ledger.append(con, "shipment_cancelled", order_id)
             trace.append({"step": "cancel_shipment", "result": "ok"})
+            checkpoint("after cancelling the shipment")
 
         delay = BACKOFF
         for attempt in range(1, MAX_TRIES + 1):
             try:
-                _payment_service(con, order_id, order["account_id"], p["amount"], key, chaos)
+                _payment_service(con, order_id, order["account_id"], p["amount"], key, chaos, attempt)
+                checkpoint("after paying, before saving")
+                ledger.append(con, "refund_paid", order_id, amount=p["amount"])
                 con.execute("UPDATE proposals SET status='executed' WHERE id=?", (proposal_id,))
                 con.commit()
                 trace.append({"step": "refund", "attempt": attempt, "result": "ok"})
                 return {"ok": True, "trace": trace,
-                        "message": f"Refunded ₹{p['amount']} for {order_id}. It reaches you in 5 to 7 working days [Payments §1]."}
+                        "message": f"Refunded ₹{p['amount']:,} for {order_id}. It reaches you in 5 to 7 working days [Payments §1]."}
             except ServiceError as err:
+                ledger.append(con, "payment_failed", order_id, attempt=attempt, error=str(err))
                 trace.append({"step": "refund", "attempt": attempt, "result": str(err)})
+                checkpoint("after a failed payment")
                 if attempt < MAX_TRIES:
-                    time.sleep(delay)
+                    sleep(delay)
                     delay *= 2
 
         # Every try failed: undo the half-done change and tell people.
         if cancelled:
             con.execute("UPDATE shipments SET status=? WHERE order_id=?", (order["status"], order_id))
+            ledger.append(con, "shipment_restored", order_id)
             trace.append({"step": "compensate", "result": "shipment restored"})
         con.execute("UPDATE proposals SET status='failed' WHERE id=?", (proposal_id,))
         con.execute("INSERT INTO escalations(order_id,note) VALUES(?,?)",
-                    (order_id, f"Refund of ₹{p['amount']} failed after {MAX_TRIES} tries."))
+                    (order_id, f"Refund of ₹{p['amount']:,} failed after {MAX_TRIES} tries."))
+        ledger.append(con, "escalated", order_id, note="refund failed")
         con.commit()
         undone = " The shipment cancellation was undone, so the order is still on its way." if cancelled else ""
         return {"ok": False, "trace": trace,

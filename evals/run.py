@@ -186,7 +186,6 @@ def main():
         passed = 0
         for case in cases:
             db.reset()
-            tools._attempts.clear()
             try:
                 ok = bool(case())
                 note = ""
